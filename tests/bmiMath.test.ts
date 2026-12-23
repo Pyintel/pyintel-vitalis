@@ -2,12 +2,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   calculateBmi,
+  calculateBmrMifflinStJeor,
+  calculateBodyComposition,
+  calculateHealthyMidpointKg,
+  calculateMacroPlan,
+  calculateNavyBodyFatPct,
+  calculatePonderalIndex,
+  calculateWaistToHeightRatio,
   classifyBmi,
   cmToFeetInches,
+  estimateOneRepMaxKg,
   feetInchesToCm,
   getBmiSummary,
   kgToLbs,
   lbsToKg,
+  parseLocalDateMs,
 } from '../src/utils/bmiMath.ts';
 
 test('calculateBmi computes standard CDC/WHO BMI rounded to 1 decimal place', () => {
@@ -44,4 +53,107 @@ test('imperial and metric conversions round-trip accurately', () => {
 
   const kg = lbsToKg(165);
   assert.ok(Math.abs(kgToLbs(kg) - 165) < 0.01);
+});
+
+test('metabolic, strength, and BMR helpers compute accurate values', () => {
+  assert.equal(calculateWaistToHeightRatio(80, 175), 0.46);
+  assert.equal(calculatePonderalIndex(70, 175), 13.1);
+  assert.equal(calculateHealthyMidpointKg(180), 70.3);
+  assert.equal(estimateOneRepMaxKg(100, 5), 116.7);
+  assert.equal(calculateBmrMifflinStJeor(75, 180, 30, 'male'), 1730);
+});
+
+test('calculateNavyBodyFatPct computes male and female values and rejects invalid geometry', () => {
+  const maleBf = calculateNavyBodyFatPct({
+    sex: 'male',
+    heightCm: 178,
+    neckCm: 39,
+    waistCm: 88,
+  });
+  assert.ok(maleBf !== null && maleBf > 14 && maleBf < 22, `unexpected male BF%: ${maleBf}`);
+
+  const femaleBf = calculateNavyBodyFatPct({
+    sex: 'female',
+    heightCm: 165,
+    neckCm: 33,
+    waistCm: 72,
+    hipCm: 96,
+  });
+  assert.ok(femaleBf !== null && femaleBf > 20 && femaleBf < 32, `unexpected female BF%: ${femaleBf}`);
+
+  assert.equal(
+    calculateNavyBodyFatPct({ sex: 'male', heightCm: 178, neckCm: 40, waistCm: 38 }),
+    null
+  );
+  assert.equal(
+    calculateNavyBodyFatPct({ sex: 'female', heightCm: 165, neckCm: 33, waistCm: 72 }),
+    null
+  );
+});
+
+test('calculateBodyComposition computes lean/fat mass and FFMI accurately', () => {
+  const comp = calculateBodyComposition(80, 180, 20);
+  assert.ok(comp !== null);
+  assert.equal(comp.fatMassKg, 16);
+  assert.equal(comp.leanMassKg, 64);
+  assert.equal(comp.ffmi, 19.8);
+  assert.equal(comp.normalizedFfmi, 19.8);
+  assert.equal(calculateBodyComposition(80, 0, 20), null);
+});
+
+test('calculateMacroPlan projects daily target, macros, weekly delta, and ETA', () => {
+  const plan = calculateMacroPlan({
+    tdeeKcal: 2600,
+    calorieDeltaKcal: -500,
+    weightKg: 90,
+    leanMassKg: 70,
+    proteinPerKg: 2.0,
+    fatShare: 0.25,
+    targetWeightKg: 80,
+  });
+  assert.equal(plan.targetCalories, 2100);
+  assert.equal(plan.proteinGrams, 140);
+  assert.equal(plan.fatGrams, 58);
+  assert.equal(plan.carbGrams, 255);
+  assert.ok(Math.abs(plan.weeklyWeightDeltaKg - -0.45) < 0.02);
+  assert.ok(plan.weeksToTarget !== null && plan.weeksToTarget > 20 && plan.weeksToTarget < 24);
+  assert.equal(plan.isMacroCapped, false);
+});
+
+test('calculateMacroPlan caps macros so macro calories never exceed targetCalories', () => {
+  const highWeightLowCal = calculateMacroPlan({
+    tdeeKcal: 1700,
+    calorieDeltaKcal: -500, // floor 1200 kcal
+    weightKg: 150,
+    proteinPerKg: 1.8, // 270g = 1080 kcal
+    fatShare: 0.3, // 40g = 360 kcal (would exceed 1200)
+  });
+  assert.equal(highWeightLowCal.targetCalories, 1200);
+  assert.equal(highWeightLowCal.isMacroCapped, true);
+  const macroKcal =
+    highWeightLowCal.proteinGrams * 4 +
+    highWeightLowCal.fatGrams * 9 +
+    highWeightLowCal.carbGrams * 4;
+  assert.ok(macroKcal <= highWeightLowCal.targetCalories);
+
+  const extreme = calculateMacroPlan({
+    tdeeKcal: 1200,
+    calorieDeltaKcal: -300, // floor 1200 kcal
+    weightKg: 200,
+    proteinPerKg: 2.0, // 400g = 1600 kcal > 1200
+  });
+  assert.equal(extreme.isMacroCapped, true);
+  assert.equal(extreme.fatGrams, 0);
+  assert.equal(extreme.carbGrams, 0);
+  assert.ok(extreme.proteinGrams * 4 <= extreme.targetCalories);
+});
+
+test('parseLocalDateMs parses YYYY-MM-DD at local midnight without UTC day shift', () => {
+  const ms = parseLocalDateMs('2026-06-15');
+  const d = new Date(ms);
+  assert.equal(d.getFullYear(), 2026);
+  assert.equal(d.getMonth(), 5);
+  assert.equal(d.getDate(), 15);
+  assert.equal(d.getHours(), 0);
+  assert.ok(Number.isNaN(parseLocalDateMs('not-a-date')));
 });

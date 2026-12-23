@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { labReportContentKey, mergeProfiles } from '../src/utils/profileMerge.ts';
+import type { LabReportRecord, VitalisProfile } from '../src/types/health.ts';
+
+function makeLabReport(overrides: Partial<LabReportRecord> & { id: string }): LabReportRecord {
+  return {
+    panelName: 'CMP',
+    collectedAt: '2026-06-01',
+    sourceFileName: 'cmp.pdf',
+    importedAt: '2026-06-01T12:00:00.000Z',
+    markers: [],
+    ...overrides,
+  };
+}
+
+test('mergeProfiles unions offline entities by id and respects deletedIds tombstones', () => {
+  const remote: Partial<VitalisProfile> = {
+    updatedAt: '2026-06-10T10:00:00.000Z',
+    measurements: [
+      { id: 'm1', recordedAt: '2026-06-01', weightKg: 80, heightCm: 180, bmi: 24.7 },
+      { id: 'm2', recordedAt: '2026-06-05', weightKg: 79, heightCm: 180, bmi: 24.4 },
+    ],
+    workouts: [
+      { id: 'w1', recordedAt: '2026-06-01', exercise: 'Bench', zone: 'chest', weightKg: 60, reps: 8, sets: 3 },
+      { id: 'w_del', recordedAt: '2026-06-02', exercise: 'Old', zone: 'core', weightKg: 0, reps: 10, sets: 1 },
+    ],
+    goals: [
+      { id: 'g1', title: 'Cut', metric: 'weight', targetValue: 75, unit: 'kg' },
+    ],
+    deletedIds: {
+      measurements: ['m2'],
+    },
+  };
+
+  const local: Partial<VitalisProfile> = {
+    updatedAt: '2026-06-10T12:00:00.000Z',
+    measurements: [
+      { id: 'm1', recordedAt: '2026-06-01', weightKg: 80, heightCm: 180, bmi: 24.7 },
+      { id: 'm2', recordedAt: '2026-06-05', weightKg: 79, heightCm: 180, bmi: 24.4 },
+      { id: 'm3', recordedAt: '2026-06-08', weightKg: 78.5, heightCm: 180, bmi: 24.2 },
+    ],
+    workouts: [
+      { id: 'w2', recordedAt: '2026-06-03', exercise: 'Squat', zone: 'legs', weightKg: 100, reps: 5, sets: 5 },
+    ],
+    goals: [
+      { id: 'g2', title: 'Waist', metric: 'waist', targetValue: 80, unit: 'cm' },
+    ],
+    deletedIds: {
+      workouts: ['w_del'],
+    },
+  };
+
+  const merged = mergeProfiles(remote, local);
+
+  assert.deepEqual(
+    merged.measurements.map((m) => m.id),
+    ['m1', 'm3']
+  );
+  assert.deepEqual(
+    merged.workouts.map((w) => w.id),
+    ['w1', 'w2']
+  );
+  assert.deepEqual(
+    merged.goals.map((g) => g.id).sort(),
+    ['g1', 'g2']
+  );
+  assert.deepEqual(merged.deletedIds?.measurements, ['m2']);
+  assert.deepEqual(merged.deletedIds?.workouts, ['w_del']);
+});
+
+test('mergeProfiles preserves local scan imageDataUrl payloads and respects scan tombstones', () => {
+  const merged = mergeProfiles(
+    {
+      scans: [
+        { id: 's1', recordedAt: '2026-06-01', angle: 'front', imageDataUrl: '', weightKg: 80 },
+        { id: 's2', recordedAt: '2026-06-02', angle: 'side', imageDataUrl: '' },
+      ],
+      deletedIds: { scans: ['s2'] },
+    },
+    {
+      scans: [
+        { id: 's1', recordedAt: '2026-06-01', angle: 'front', imageDataUrl: 'data:image/jpeg;base64,ABC123', weightKg: 80 },
+        { id: 's3', recordedAt: '2026-06-03', angle: 'back', imageDataUrl: 'data:image/jpeg;base64,XYZ' },
+      ],
+    }
+  );
+
+  assert.deepEqual(
+    merged.scans.map((s) => s.id),
+    ['s1', 's3']
+  );
+  assert.equal(merged.scans[0].imageDataUrl, 'data:image/jpeg;base64,ABC123');
+  assert.equal(merged.scans[1].imageDataUrl, 'data:image/jpeg;base64,XYZ');
+});
+
+test('mergeProfiles dedupes labReports by panel+date+filename keeping newer importedAt and preserves distinct undated reports', () => {
+  const oldCmp = makeLabReport({
+    id: 'lr_old',
+    panelName: 'CMP',
+    collectedAt: '2026-06-01',
+    sourceFileName: 'cmp.pdf',
+    importedAt: '2026-06-01T09:00:00.000Z',
+    provider: 'Old',
+  });
+  const newCmp = makeLabReport({
+    id: 'lr_new',
+    panelName: 'CMP',
+    collectedAt: '2026-06-01',
+    sourceFileName: 'cmp.pdf',
+    importedAt: '2026-06-02T09:00:00.000Z',
+    provider: 'New',
+  });
+  const undatedA = makeLabReport({
+    id: 'lr_u1',
+    panelName: 'Lab Panel',
+    collectedAt: '2026-06-01',
+    dateEstimated: true,
+    sourceFileName: 'scan-a.pdf',
+    importedAt: '2026-06-01T10:00:00.000Z',
+  });
+  const undatedB = makeLabReport({
+    id: 'lr_u2',
+    panelName: 'Lab Panel',
+    collectedAt: '2026-06-01',
+    dateEstimated: true,
+    sourceFileName: 'scan-b.pdf',
+    importedAt: '2026-06-01T11:00:00.000Z',
+  });
+
+  const merged = mergeProfiles(
+    { labReports: [oldCmp, undatedA] },
+    { labReports: [newCmp, undatedB] }
+  );
+
+  assert.equal(merged.labReports?.length, 3);
+  const cmp = merged.labReports?.find((r) => r.sourceFileName === 'cmp.pdf');
+  assert.equal(cmp?.id, 'lr_new');
+  assert.equal(cmp?.provider, 'New');
+  assert.ok(merged.labReports?.some((r) => r.sourceFileName === 'scan-a.pdf'));
+  assert.ok(merged.labReports?.some((r) => r.sourceFileName === 'scan-b.pdf'));
+  assert.notEqual(labReportContentKey(undatedA), labReportContentKey(undatedB));
+});
+
+test('mergeProfiles OR-merges habits by date and field-wise merges regional biometrics', () => {
+  const merged = mergeProfiles(
+    {
+      habits: [
+        { date: '2026-06-01', weighedIn: true, hydrated: false },
+        { date: '2026-06-02', trained: true },
+      ],
+      regional: {
+        updatedAt: '2026-06-05T08:00:00.000Z',
+        chestCm: 102,
+        neckCm: 39,
+      },
+    },
+    {
+      habits: [
+        { date: '2026-06-01', weighedIn: false, trained: true, stepsHit: true },
+      ],
+      regional: {
+        updatedAt: '2026-06-06T08:00:00.000Z',
+        chestCm: 100.5,
+        hrvMs: 65,
+      },
+    }
+  );
+
+  assert.deepEqual(merged.habits, [
+    { date: '2026-06-01', weighedIn: true, trained: true, stepsHit: true },
+    { date: '2026-06-02', trained: true },
+  ]);
+  assert.equal(merged.regional.chestCm, 100.5); // newer local wins conflict
+  assert.equal(merged.regional.neckCm, 39); // missing locally filled from remote
+  assert.equal(merged.regional.hrvMs, 65); // local-only kept
+  assert.equal(merged.regional.updatedAt, '2026-06-06T08:00:00.000Z');
+});
+
+test('mergeProfiles handles scalar fields cleanly for fresh device and explicit local clear', () => {
+  const freshDevice = mergeProfiles(
+    {
+      updatedAt: '2026-06-10T10:00:00.000Z',
+      unitSystem: 'metric',
+      heightCm: 178,
+      targetWeightKg: 74,
+      ageYears: 31,
+      biologicalSex: 'male',
+      activityMultiplier: 1.55,
+      privacyPinHash: 'sha256:abc',
+    },
+    {
+      unitSystem: 'imperial',
+      heightCm: null,
+      targetWeightKg: null,
+      privacyPinHash: null,
+    }
+  );
+
+  assert.equal(freshDevice.unitSystem, 'metric');
+  assert.equal(freshDevice.heightCm, 178);
+  assert.equal(freshDevice.targetWeightKg, 74);
+  assert.equal(freshDevice.ageYears, 31);
+  assert.equal(freshDevice.biologicalSex, 'male');
+  assert.equal(freshDevice.activityMultiplier, 1.55);
+  assert.equal(freshDevice.privacyPinHash, 'sha256:abc');
+
+  const explicitClear = mergeProfiles(
+    {
+      updatedAt: '2026-06-10T10:00:00.000Z',
+      privacyPinHash: 'sha256:abc',
+      targetWeightKg: 74,
+    },
+    {
+      updatedAt: '2026-06-10T12:00:00.000Z',
+      privacyPinHash: null,
+      targetWeightKg: null,
+    }
+  );
+
+  assert.equal(explicitClear.privacyPinHash, null);
+  assert.equal(explicitClear.targetWeightKg, null);
+});

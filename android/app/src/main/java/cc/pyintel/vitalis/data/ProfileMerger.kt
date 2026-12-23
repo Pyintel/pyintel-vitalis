@@ -1,0 +1,284 @@
+package cc.pyintel.vitalis.data
+
+import cc.pyintel.vitalis.domain.BodyMeasurement
+import cc.pyintel.vitalis.domain.BodyScanRecord
+import cc.pyintel.vitalis.domain.DeletedIds
+import cc.pyintel.vitalis.domain.GoalMilestone
+import cc.pyintel.vitalis.domain.HabitDayLog
+import cc.pyintel.vitalis.domain.LabReportRecord
+import cc.pyintel.vitalis.domain.RegionalBiometrics
+import cc.pyintel.vitalis.domain.ScanCalibration
+import cc.pyintel.vitalis.domain.VitalisProfile
+import cc.pyintel.vitalis.domain.WorkoutSetEntry
+
+/**
+ * Pure deterministic entity-level profile merger matching Web `src/utils/profileMerge.ts`.
+ * Safe to invoke directly from JVM unit tests.
+ */
+object ProfileMerger {
+
+    fun merge(remote: VitalisProfile, local: VitalisProfile): VitalisProfile {
+        val deletedMeasurements = (remote.deletedIds.measurements + local.deletedIds.measurements).toSet()
+        val deletedWorkouts = (remote.deletedIds.workouts + local.deletedIds.workouts).toSet()
+        val deletedScans = (remote.deletedIds.scans + local.deletedIds.scans).toSet()
+        val deletedGoals = (remote.deletedIds.goals + local.deletedIds.goals).toSet()
+        val deletedLabReports = (remote.deletedIds.labReports + local.deletedIds.labReports).toSet()
+
+        val mergedDeleted = DeletedIds(
+            measurements = deletedMeasurements.sorted(),
+            workouts = deletedWorkouts.sorted(),
+            scans = deletedScans.sorted(),
+            goals = deletedGoals.sorted(),
+            labReports = deletedLabReports.sorted(),
+        )
+
+        val localIsNewer = isNewerOrEqual(local.updatedAt, remote.updatedAt)
+
+        val mergedMeasurements = mergeById(
+            remote = remote.measurements,
+            local = local.measurements,
+            deleted = deletedMeasurements,
+            idSelector = { it.id },
+            localPreferred = localIsNewer,
+        ).sortedBy { it.recordedAt }
+
+        val mergedWorkouts = mergeById(
+            remote = remote.workouts,
+            local = local.workouts,
+            deleted = deletedWorkouts,
+            idSelector = { it.id },
+            localPreferred = localIsNewer,
+        ).sortedBy { it.recordedAt }
+
+        val mergedScans = mergeScans(
+            remote = remote.scans,
+            local = local.scans,
+            deleted = deletedScans,
+            localPreferred = localIsNewer,
+        ).sortedBy { it.recordedAt }
+
+        val mergedGoals = mergeById(
+            remote = remote.goals,
+            local = local.goals,
+            deleted = deletedGoals,
+            idSelector = { it.id },
+            localPreferred = localIsNewer,
+        )
+
+        val mergedLabReports = mergeLabReports(
+            remote = remote.labReports,
+            local = local.labReports,
+            deleted = deletedLabReports,
+        ).sortedBy { it.collectedAt }
+
+        val mergedHabits = mergeHabits(remote.habits, local.habits)
+        val mergedRegional = mergeRegional(remote.regional, local.regional)
+        val mergedCalibration = mergeCalibration(remote.calibration, local.calibration)
+
+        val preferred = if (localIsNewer) local else remote
+        val fallback = if (localIsNewer) remote else local
+
+        val latestUpdatedAt = maxIso(remote.updatedAt, local.updatedAt)
+
+        return VitalisProfile(
+            unitSystem = preferred.unitSystem,
+            // Device-local UI/security preferences always stay local.
+            themeMode = local.themeMode,
+            biometricLockEnabled = local.biometricLockEnabled,
+            heightCm = preferred.heightCm ?: fallback.heightCm,
+            targetWeightKg = preferred.targetWeightKg ?: fallback.targetWeightKg,
+            ageYears = preferred.ageYears ?: fallback.ageYears,
+            biologicalSex = preferred.biologicalSex ?: fallback.biologicalSex,
+            activityMultiplier = preferred.activityMultiplier ?: fallback.activityMultiplier,
+            privacyPinHash = preferred.privacyPinHash ?: fallback.privacyPinHash,
+            measurements = mergedMeasurements,
+            workouts = mergedWorkouts,
+            regional = mergedRegional,
+            scans = mergedScans,
+            goals = mergedGoals,
+            labReports = mergedLabReports,
+            calibration = mergedCalibration,
+            habits = mergedHabits,
+            deletedIds = mergedDeleted,
+            updatedAt = latestUpdatedAt,
+            scanStorageMode = preferred.scanStorageMode,
+            // Device-local ML engine selection stays local.
+            scanBgModel = local.scanBgModel,
+        )
+    }
+
+    private fun <T> mergeById(
+        remote: List<T>,
+        local: List<T>,
+        deleted: Set<String>,
+        idSelector: (T) -> String,
+        localPreferred: Boolean,
+    ): List<T> {
+        val map = LinkedHashMap<String, T>()
+        val first = if (localPreferred) remote else local
+        val second = if (localPreferred) local else remote
+        for (item in first) {
+            val id = idSelector(item)
+            if (id !in deleted) map[id] = item
+        }
+        for (item in second) {
+            val id = idSelector(item)
+            if (id !in deleted) map[id] = item
+        }
+        return map.values.toList()
+    }
+
+    private fun mergeScans(
+        remote: List<BodyScanRecord>,
+        local: List<BodyScanRecord>,
+        deleted: Set<String>,
+        localPreferred: Boolean,
+    ): List<BodyScanRecord> {
+        val localById = local.associateBy { it.id }
+        val remoteById = remote.associateBy { it.id }
+        val map = LinkedHashMap<String, BodyScanRecord>()
+        val first = if (localPreferred) remote else local
+        val second = if (localPreferred) local else remote
+        for (scan in first) {
+            if (scan.id in deleted) continue
+            map[scan.id] = mergeScanRecord(scan, localById[scan.id], remoteById[scan.id])
+        }
+        for (scan in second) {
+            if (scan.id in deleted) continue
+            map[scan.id] = mergeScanRecord(scan, localById[scan.id], remoteById[scan.id])
+        }
+        return map.values.toList()
+    }
+
+    private fun mergeScanRecord(
+        base: BodyScanRecord,
+        local: BodyScanRecord?,
+        remote: BodyScanRecord?,
+    ): BodyScanRecord = base.copy(
+        imageFileName = local?.imageFileName.orEmpty().ifBlank { base.imageFileName },
+        cloudStored = base.cloudStored || (local?.cloudStored == true) || (remote?.cloudStored == true),
+        cloudEncrypted = base.cloudEncrypted || (local?.cloudEncrypted == true) || (remote?.cloudEncrypted == true),
+        cutoutRemoved = base.cutoutRemoved || (local?.cutoutRemoved == true) || (remote?.cutoutRemoved == true),
+        imageMime = base.imageMime?.takeIf { it.isNotBlank() }
+            ?: local?.imageMime?.takeIf { it.isNotBlank() }
+            ?: remote?.imageMime?.takeIf { it.isNotBlank() },
+    )
+
+    private fun mergeLabReports(
+        remote: List<LabReportRecord>,
+        local: List<LabReportRecord>,
+        deleted: Set<String>,
+    ): List<LabReportRecord> {
+        val byId = LinkedHashMap<String, LabReportRecord>()
+        for (rep in remote + local) {
+            if (rep.id in deleted) continue
+            val prev = byId[rep.id]
+            if (prev == null || isNewerOrEqual(rep.importedAt, prev.importedAt)) {
+                byId[rep.id] = rep
+            }
+        }
+        // Secondary dedupe by panelName + collectedAt + sourceFileName keeping newer importedAt.
+        val bySignature = LinkedHashMap<String, LabReportRecord>()
+        for (rep in byId.values) {
+            val key = "${rep.panelName.trim().lowercase()}|${rep.collectedAt}|${rep.sourceFileName.trim().lowercase()}"
+            val prev = bySignature[key]
+            if (prev == null || isNewerOrEqual(rep.importedAt, prev.importedAt)) {
+                bySignature[key] = rep
+            }
+        }
+        return bySignature.values.toList()
+    }
+
+    private fun mergeHabits(
+        remote: List<HabitDayLog>,
+        local: List<HabitDayLog>,
+    ): List<HabitDayLog> {
+        val map = LinkedHashMap<String, HabitDayLog>()
+        for (h in remote) {
+            map[h.date] = h
+        }
+        for (h in local) {
+            val prev = map[h.date]
+            map[h.date] = if (prev == null) {
+                h
+            } else {
+                HabitDayLog(
+                    date = h.date,
+                    weighedIn = prev.weighedIn || h.weighedIn,
+                    trained = prev.trained || h.trained,
+                    scanned = prev.scanned || h.scanned,
+                    hydrated = prev.hydrated || h.hydrated,
+                    stepsHit = prev.stepsHit || h.stepsHit,
+                )
+            }
+        }
+        return map.values.sortedBy { it.date }
+    }
+
+    private fun mergeRegional(
+        remote: RegionalBiometrics,
+        local: RegionalBiometrics,
+    ): RegionalBiometrics {
+        val localNewer = isNewerOrEqual(local.updatedAt, remote.updatedAt)
+        val p = if (localNewer) local else remote
+        val f = if (localNewer) remote else local
+        return RegionalBiometrics(
+            updatedAt = maxIso(remote.updatedAt, local.updatedAt),
+            neckCm = p.neckCm ?: f.neckCm,
+            sleepHours = p.sleepHours ?: f.sleepHours,
+            hrvMs = p.hrvMs ?: f.hrvMs,
+            hydrationLiters = p.hydrationLiters ?: f.hydrationLiters,
+            chestCm = p.chestCm ?: f.chestCm,
+            chestBreadthCm = p.chestBreadthCm ?: f.chestBreadthCm,
+            shoulderCm = p.shoulderCm ?: f.shoulderCm,
+            systolicBp = p.systolicBp ?: f.systolicBp,
+            diastolicBp = p.diastolicBp ?: f.diastolicBp,
+            spo2Pct = p.spo2Pct ?: f.spo2Pct,
+            respirationBpm = p.respirationBpm ?: f.respirationBpm,
+            hipsCm = p.hipsCm ?: f.hipsCm,
+            bodyFatPct = p.bodyFatPct ?: f.bodyFatPct,
+            bicepRightCm = p.bicepRightCm ?: f.bicepRightCm,
+            bicepLeftCm = p.bicepLeftCm ?: f.bicepLeftCm,
+            forearmCm = p.forearmCm ?: f.forearmCm,
+            gripStrengthKg = p.gripStrengthKg ?: f.gripStrengthKg,
+            thighCm = p.thighCm ?: f.thighCm,
+            calfCm = p.calfCm ?: f.calfCm,
+            dailySteps = p.dailySteps ?: f.dailySteps,
+        )
+    }
+
+    private fun mergeCalibration(
+        remote: ScanCalibration,
+        local: ScanCalibration,
+    ): ScanCalibration {
+        val localNewer = isNewerOrEqual(local.updatedAt, remote.updatedAt)
+        val p = if (localNewer) local else remote
+        val f = if (localNewer) remote else local
+        return ScanCalibration(
+            chestFactor = p.chestFactor ?: f.chestFactor,
+            waistFactor = p.waistFactor ?: f.waistFactor,
+            hipFactor = p.hipFactor ?: f.hipFactor,
+            updatedAt = maxIso(remote.updatedAt, local.updatedAt),
+        )
+    }
+
+    internal fun isNewerOrEqual(candidate: String?, baseline: String?): Boolean {
+        val c = candidate?.takeIf { it.isNotBlank() }
+        val b = baseline?.takeIf { it.isNotBlank() }
+        if (c == null && b == null) return true
+        if (c == null) return false
+        if (b == null) return true
+        return c >= b
+    }
+
+    internal fun maxIso(a: String?, b: String?): String? {
+        val ca = a?.takeIf { it.isNotBlank() }
+        val cb = b?.takeIf { it.isNotBlank() }
+        return when {
+            ca == null -> cb
+            cb == null -> ca
+            ca >= cb -> ca
+            else -> cb
+        }
+    }
+}

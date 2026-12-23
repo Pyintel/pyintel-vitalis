@@ -1,18 +1,87 @@
 import React from 'react';
-import { Activity, LogOut, Plus, Settings, TrendingUp, UserRound } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import {
+  Activity,
+  Calculator,
+  Dumbbell,
+  FileCode2,
+  Monitor,
+  Moon,
+  Plus,
+  Utensils,
+  ScanLine,
+  Settings,
+  Sun,
+  TrendingUp,
+  X,
+} from 'lucide-react';
+import { useHealth } from '../context/HealthContext';
+import { useTheme } from '../context/ThemeContext';
 import type { ActiveView } from '../types/health';
-import { ThemeSwitcher } from './ThemeSwitcher';
+import { VitalisEmblem } from './VitalisLogo';
 
 const NAV_ITEMS: Array<{
   id: ActiveView;
   label: string;
   shortLabel: string;
+  subtitle: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'body-overview', label: 'Full Body', shortLabel: 'Body', icon: UserRound },
-  { id: 'trends', label: 'BMI & Trends', shortLabel: 'Trends', icon: TrendingUp },
-  { id: 'settings', label: 'Profile & Units', shortLabel: 'Settings', icon: Settings },
+  {
+    id: 'body-overview',
+    label: 'Body Overview',
+    shortLabel: 'Body',
+    subtitle: 'Full-body biometrics, composition & muscle symmetry',
+    icon: Activity,
+  },
+  {
+    id: 'body-scan',
+    label: 'Body Scan',
+    shortLabel: 'Scan',
+    subtitle: 'On-device progress scans, contour comparison & goals',
+    icon: ScanLine,
+  },
+  {
+    id: 'workouts',
+    label: 'Strength & Gym',
+    shortLabel: 'Gym',
+    subtitle: 'Working sets, regional volume & 1-Rep Max tracking',
+    icon: Dumbbell,
+  },
+  {
+    id: 'nutrition',
+    label: 'Nutrition',
+    shortLabel: 'Food',
+    subtitle: 'Calories, macros & AI-personalized diet targets',
+    icon: Utensils,
+  },
+  {
+    id: 'trends',
+    label: 'BMI & Trends',
+    shortLabel: 'Trends',
+    subtitle: 'Longitudinal weight & BMI trajectory',
+    icon: TrendingUp,
+  },
+  {
+    id: 'fhir-vault',
+    label: 'Labs & FHIR Vault',
+    shortLabel: 'Labs',
+    subtitle: 'PDF bloodwork extraction, biomarker trends & FHIR R4 export',
+    icon: FileCode2,
+  },
+  {
+    id: 'health-tools',
+    label: 'Calculators',
+    shortLabel: 'Tools',
+    subtitle: 'BMI, Waist-to-Height, 1RM & daily energy calculators',
+    icon: Calculator,
+  },
+  {
+    id: 'settings',
+    label: 'Preferences',
+    shortLabel: 'Prefs',
+    subtitle: 'Units, appearance, backup & PyIntel Auth status',
+    icon: Settings,
+  },
 ];
 
 interface AppShellProps {
@@ -23,110 +92,158 @@ interface AppShellProps {
 }
 
 export function AppShell({ activeView, onNavigate, onOpenLogModal, children }: AppShellProps) {
-  const { user, signOut } = useAuth();
+  const { profile, setUnitSystem, toast, dismissToast } = useHealth();
+  const { theme, setTheme } = useTheme();
+
+  const currentNav = NAV_ITEMS.find((n) => n.id === activeView) || NAV_ITEMS[0];
+
+  function cycleTheme() {
+    const next = theme === 'light' ? 'dark' : theme === 'dark' ? 'auto' : 'light';
+    setTheme(next);
+  }
+
+  const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
 
   return (
-    <div className="min-h-screen bg-surface text-on-surface">
-      {/* Desktop Sidebar (PC Layout) */}
-      <aside className="hidden lg:flex fixed left-0 top-0 bottom-0 w-64 bg-surface-container-low z-40 flex-col justify-between p-6 border-r border-outline-variant/25">
-        <div className="flex flex-col gap-8">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-primary/10 text-primary flex items-center justify-center">
-              <Activity className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-on-surface-variant block">
-                PyIntel
+    <div className="min-h-screen bg-surface vitalis-canvas text-on-surface relative flex flex-col">
+      {/* Unified Single-Row Top Bar */}
+      <header className="w-full max-w-[1360px] mx-auto px-4 sm:px-7 pt-5 pb-2 flex items-center justify-between gap-4">
+        {/* Top-Left Brand Orb + View Context */}
+        <div className="flex items-center gap-3.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => onNavigate('body-overview')}
+            className="w-11 h-11 rounded-full bg-primary text-on-primary shadow-[var(--shadow-cta)] flex items-center justify-center shrink-0 hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+            title="PyIntel Vitalis Body Overview"
+          >
+            <VitalisEmblem className="w-5 h-5" />
+          </button>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-base sm:text-lg font-bold tracking-tight text-on-surface whitespace-nowrap">
+                <span className="hidden md:inline">PyIntel </span>Vitalis
               </span>
-              <span className="text-base font-bold text-on-surface">Vitalis</span>
+              <span className="hidden sm:inline text-outline-variant/70 text-sm" aria-hidden="true">
+                ·
+              </span>
+              <span className="hidden sm:inline text-sm font-semibold text-secondary truncate">
+                {currentNav.label}
+              </span>
             </div>
+            <p className="text-xs text-on-surface-variant truncate hidden sm:block">
+              {currentNav.subtitle}
+            </p>
           </div>
+        </div>
 
-          <nav className="flex flex-col gap-1.5" aria-label="Primary navigation">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = activeView === item.id;
+        {/* Top-Right Quiet Controls + Primary Pill CTA */}
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {/* Segmented Unit Switch */}
+          <div
+            className="hidden sm:inline-flex items-center rounded-full bg-surface-container-lowest p-1 shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/30"
+            role="group"
+            aria-label="Unit system"
+          >
+            {(['imperial', 'metric'] as const).map((u) => {
+              const active = profile.unitSystem === u;
               return (
                 <button
-                  key={item.id}
+                  key={u}
                   type="button"
-                  onClick={() => onNavigate(item.id)}
-                  className={`flex items-center gap-3 px-4 py-2.5 rounded-2xl text-sm font-semibold transition-colors cursor-pointer ${
+                  onClick={() => setUnitSystem(u)}
+                  className={`px-3 py-1 rounded-full text-xs font-data font-semibold transition-all cursor-pointer ${
                     active
-                      ? 'bg-surface-container-lowest text-primary shadow-sm dark:border dark:border-outline-variant/25'
-                      : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
+                      ? 'bg-surface-container-low text-primary'
+                      : 'text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  <span>{item.label}</span>
+                  {u === 'imperial' ? 'lb · ft' : 'kg · cm'}
                 </button>
               );
             })}
-          </nav>
-        </div>
+          </div>
 
-        <div className="space-y-4">
+          {/* Theme Button */}
+          <button
+            type="button"
+            onClick={cycleTheme}
+            title={`Theme: ${theme}`}
+            aria-label={`Switch theme (current: ${theme})`}
+            className="w-10 h-10 rounded-full bg-surface-container-lowest text-on-surface-variant hover:text-primary shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/30 flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <ThemeIcon className="w-4 h-4" />
+          </button>
+
+          {/* Primary Log CTA */}
           <button
             type="button"
             onClick={onOpenLogModal}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-primary px-4 py-3 text-sm font-semibold text-on-primary shadow-[var(--shadow-cta)] hover:opacity-95 transition-opacity cursor-pointer"
+            className="inline-flex items-center gap-1.5 sm:gap-2 px-4 sm:px-5 py-2.5 rounded-full bg-primary text-on-primary hover:bg-secondary text-xs font-semibold shadow-[var(--shadow-cta)] hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
-            <span>Log Body Stats</span>
+            <Plus className="w-4 h-4 stroke-[2.4]" />
+            <span className="sm:hidden">Log</span>
+            <span className="hidden sm:inline">Log Check-In</span>
           </button>
-
-          <div className="flex items-center justify-between pt-3 border-t border-outline-variant/30">
-            <span className="text-xs font-medium text-on-surface-variant truncate max-w-[140px]">
-              {user?.name || user?.email || user?.sub}
-            </span>
-            <button
-              type="button"
-              onClick={signOut}
-              title="Sign out"
-              className="p-2 rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-error transition-colors cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
         </div>
-      </aside>
+      </header>
 
-      {/* Main Content Area */}
-      <div className="lg:pl-64 pb-24 lg:pb-10">
-        <header className="sticky top-0 z-30 bg-surface/85 backdrop-blur-md border-b border-outline-variant/20 px-4 sm:px-8 py-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-2.5 lg:hidden">
-            <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-              <Activity className="w-4 h-4" />
-            </div>
-            <span className="text-sm font-bold text-on-surface">PyIntel Vitalis</span>
-          </div>
+      {/* Main Workspace Stage + Anchored Right Vertical Porcelain Dock */}
+      <div className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-7 py-4 pb-28 lg:pb-8 flex items-stretch gap-5">
+        <main className="flex-1 min-w-0 flex flex-col justify-center">{children}</main>
 
-          <div className="hidden lg:block">
-            <h1 className="text-sm font-semibold text-on-surface-variant">
-              {NAV_ITEMS.find((i) => i.id === activeView)?.label}
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <ThemeSwitcher />
+        {/* Desktop Right Vertical Porcelain Dock (Anchored beside stage, stays pinned inside viewport) */}
+        <aside
+          aria-label="Primary navigation dock"
+          className="hidden lg:flex flex-col justify-start shrink-0"
+        >
+          <div className="sticky top-12 flex flex-col items-center gap-1.5 rounded-full bg-surface-container-lowest/92 backdrop-blur-xl p-2 shadow-[0_18px_40px_-10px_rgba(20,44,24,0.1)] dark:shadow-[0_18px_40px_-10px_rgba(0,0,0,0.6)] border border-outline-variant/35">
             <button
               type="button"
               onClick={onOpenLogModal}
-              className="lg:hidden inline-flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-on-primary shadow-sm cursor-pointer"
+              aria-label="Log Body Stats or Gym Set"
+              className="group relative w-11 h-11 rounded-full bg-secondary-container text-on-secondary-container hover:bg-primary hover:text-on-primary transition-colors flex items-center justify-center cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Log</span>
+              <Plus className="w-5 h-5 stroke-[2.2]" />
+              <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute right-14 px-3 py-1.5 rounded-full bg-inverse-surface text-inverse-on-surface text-xs font-semibold whitespace-nowrap shadow-md z-50">
+                Log Entry
+              </span>
             </button>
-          </div>
-        </header>
 
-        <main className="max-w-6xl mx-auto px-4 sm:px-8 py-6">{children}</main>
+            <div className="w-5 h-px bg-outline-variant/40 my-1" aria-hidden="true" />
+
+            <nav className="flex flex-col items-center gap-1.5">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeView === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onNavigate(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    aria-label={item.label}
+                    className={`group relative w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-primary text-on-primary shadow-[var(--shadow-cta)]'
+                        : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'
+                    }`}
+                  >
+                    <Icon className="w-[18px] h-[18px]" />
+                    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity absolute right-14 px-3 py-1.5 rounded-full bg-inverse-surface text-inverse-on-surface text-xs font-semibold whitespace-nowrap shadow-md z-50">
+                      {item.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        </aside>
       </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Floating Pill Bottom Navigation */}
       <nav
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-surface-container-low/95 backdrop-blur-md border-t border-outline-variant/25 px-4 py-2 flex items-center justify-around"
         aria-label="Mobile navigation"
+        className="lg:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-2 right-2 z-40 bg-surface-container-lowest/94 backdrop-blur-xl rounded-full px-1.5 py-1 shadow-[0_10px_30px_rgba(20,44,24,0.14)] dark:shadow-[0_10px_30px_rgba(0,0,0,0.6)] border border-outline-variant/35 flex items-center justify-between gap-0.5 overflow-x-auto no-scrollbar"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -136,16 +253,35 @@ export function AppShell({ activeView, onNavigate, onOpenLogModal, children }: A
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
-              className={`flex flex-col items-center gap-0.5 px-4 py-1.5 rounded-2xl text-[11px] font-semibold cursor-pointer ${
-                active ? 'text-primary bg-primary/10' : 'text-on-surface-variant'
+              aria-current={active ? 'page' : undefined}
+              className={`flex-1 flex flex-col items-center justify-center min-w-[44px] min-h-[44px] px-1 py-1.5 rounded-full text-[9px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                active ? 'bg-primary text-on-primary' : 'text-on-surface-variant'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span>{item.shortLabel}</span>
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="mt-0.5 truncate max-w-full leading-none">{item.shortLabel}</span>
             </button>
           );
         })}
       </nav>
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-[max(5.25rem,calc(env(safe-area-inset-bottom)+4.5rem))] lg:bottom-6 right-4 sm:right-24 z-50 max-w-sm rounded-full bg-inverse-surface text-inverse-on-surface px-5 py-3 shadow-lg flex items-center gap-3 text-xs font-medium"
+        >
+          <span className="flex-1">{toast}</span>
+          <button
+            type="button"
+            onClick={dismissToast}
+            aria-label="Dismiss notification"
+            className="text-inverse-on-surface/70 hover:text-inverse-on-surface cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

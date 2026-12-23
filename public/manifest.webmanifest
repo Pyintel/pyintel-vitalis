@@ -1,0 +1,23 @@
+{
+  "name": "PyIntel Vitalis",
+  "short_name": "Vitalis",
+  "description": "Personal body intelligence, vitals, workouts, and on-device progress scan studio.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f8f1",
+  "theme_color": "#145323",
+  "icons": [
+    {
+      "src": "/vitalis-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/vitalis-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

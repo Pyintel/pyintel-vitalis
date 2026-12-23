@@ -1,9 +1,59 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
-import type { BodyMeasurement, UnitSystem, VitalisProfile } from '../types/health';
+import type {
+  BodyMeasurement,
+  BodyRegionId,
+  BodyScanRecord,
+  DeletedIds,
+  GoalMilestone,
+  HabitDayLog,
+  LabReportRecord,
+  RegionalBiometrics,
+  RegionalBiometricsEntry,
+  ScanBgModel,
+  ScanCalibration,
+  ScanStorageMode,
+  UnitSystem,
+  VitalisProfile,
+  WorkoutSetEntry,
+} from '../types/health';
 import { calculateBmi, sortMeasurementsChronologically } from '../utils/bmiMath';
+import {
+  EMPTY_PROFILE,
+  labReportContentKey,
+  mergeProfiles,
+  normalizeProfile,
+  sortLabReportsChronologically,
+  sortRegionalHistoryChronologically,
+  sortScansChronologically,
+  sortWorkoutsChronologically,
+} from '../utils/profileMerge';
+import {
+  bytesToDataUrl,
+  dataUrlToBytes,
+  decryptScanBytes,
+  encryptScanBytes,
+  isVtlsEnvelope,
+} from '../utils/scanCrypto';
+import {
+  clearScanImagesForUser,
+  deleteScanImage,
+  getAllScanImagesForUser,
+  saveScanImage,
+} from '../utils/scanStorage';
+import {
+  deleteCloudScanImage,
+  fetchCloudProfile,
+  fetchCloudScanImage,
+  fetchCloudScanStatus,
+  pushCloudProfile,
+  uploadCloudScanImage,
+  type CloudScanStatusResponse,
+} from '../utils/vitalisApi';
 
-interface NewMeasurementInput {
+export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
+
+export interface NewMeasurementInput {
   recordedAt: string;
   weightKg: number;
   heightCm: number;
@@ -13,22 +63,75 @@ interface NewMeasurementInput {
   notes?: string;
 }
 
+export interface NewWorkoutSetInput {
+  recordedAt: string;
+  exercise: string;
+  zone: BodyRegionId;
+  weightKg: number;
+  reps: number;
+  sets: number;
+  rpe?: number;
+  notes?: string;
+}
+
+export interface BiometricProfilePatch {
+  ageYears?: number | null;
+  biologicalSex?: 'male' | 'female' | null;
+  activityMultiplier?: number | null;
+}
+
+export type RegionalBiometricsPatch = {
+  [K in keyof RegionalBiometrics]?: RegionalBiometrics[K] | null;
+};
+
 interface HealthContextValue {
   profile: VitalisProfile;
   latestMeasurement: BodyMeasurement | null;
+  previousMeasurement: BodyMeasurement | null;
+  toast: string | null;
+  dismissToast: () => void;
   addMeasurement: (input: NewMeasurementInput) => void;
+  updateRegionalBiometrics: (patch: RegionalBiometricsPatch, label?: string) => void;
+  deleteRegionalHistoryEntry: (id: string) => void;
+  importMeasurements: (items: NewMeasurementInput[]) => number;
   deleteMeasurement: (id: string) => void;
+  addWorkoutSet: (input: NewWorkoutSetInput) => void;
+  deleteWorkoutSet: (id: string) => void;
+  addBodyScan: (input: Omit<BodyScanRecord, 'id'>) => Promise<void>;
+  deleteBodyScan: (id: string) => Promise<void>;
+  addGoal: (input: Omit<GoalMilestone, 'id'>) => void;
+  updateGoal: (id: string, patch: Partial<Omit<GoalMilestone, 'id'>>) => void;
+  deleteGoal: (id: string) => void;
+  importLabReports: (reports: LabReportRecord[]) => number;
+  deleteLabReport: (id: string) => void;
+  updateCalibration: (patch: Partial<ScanCalibration>) => void;
+  setPrivacyPinHash: (hash: string | null) => void;
+  setScanStorageMode: (mode: ScanStorageMode) => void;
+  setScanBgModel: (model: ScanBgModel) => void;
+  cloudScanStatus: CloudScanStatusResponse | null;
+  refreshCloudScanStatus: () => Promise<CloudScanStatusResponse | null>;
+  isScanEncryptionUnlocked: boolean;
+  unlockScanEncryption: (passphrase: string) => boolean;
+  lockScanEncryption: () => void;
+  uploadScanToCloud: (
+    scanId: string,
+    dataUrl: string,
+    meta?: { cutout?: boolean; mime?: string }
+  ) => Promise<{ ok: boolean; encrypted?: boolean; reason?: string }>;
+  fetchScanFromCloud: (
+    scanId: string
+  ) => Promise<{ ok: boolean; dataUrl?: string; needsPassphrase?: boolean; reason?: string }>;
+  deleteCloudScan: (scanId: string) => Promise<void>;
+  setBiometricProfile: (patch: BiometricProfilePatch) => void;
+  toggleHabitForDate: (date: string, key: keyof Omit<HabitDayLog, 'date'>) => void;
   setUnitSystem: (unit: UnitSystem) => void;
   setTargetWeightKg: (kg: number | null) => void;
+  clearLocalCache: () => void;
   clearAllData: () => void;
+  syncStatus: CloudSyncStatus;
+  lastSyncedAt: string | null;
+  syncNow: () => Promise<void>;
 }
-
-const EMPTY_PROFILE: VitalisProfile = {
-  unitSystem: 'imperial',
-  heightCm: null,
-  targetWeightKg: null,
-  measurements: [],
-};
 
 const HealthContext = createContext<HealthContextValue | null>(null);
 
@@ -36,103 +139,1062 @@ function storageKeyForUser(sub: string): string {
   return `vitalis_profile_${sub}`;
 }
 
+function dirtyKeyForUser(sub: string): string {
+  return `vitalis_dirty_${sub}`;
+}
+
+function stripScanImages(profile: VitalisProfile): VitalisProfile {
+  return {
+    ...profile,
+    scans: profile.scans.map((scan) => ({
+      ...scan,
+      imageDataUrl: '',
+    })),
+  };
+}
+
+function loadLocalProfileForUser(sub: string): VitalisProfile {
+  try {
+    const raw = window.localStorage.getItem(storageKeyForUser(sub));
+    if (!raw) return normalizeProfile(EMPTY_PROFILE);
+    return normalizeProfile(JSON.parse(raw) as Partial<VitalisProfile>);
+  } catch {
+    return normalizeProfile(EMPTY_PROFILE);
+  }
+}
+
+function saveLocalProfileForUser(sub: string, profile: VitalisProfile): void {
+  try {
+    window.localStorage.setItem(storageKeyForUser(sub), JSON.stringify(stripScanImages(profile)));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function loadDirtyFlag(sub: string): boolean {
+  try {
+    return window.localStorage.getItem(dirtyKeyForUser(sub)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveDirtyFlag(sub: string, dirty: boolean): void {
+  try {
+    if (dirty) window.localStorage.setItem(dirtyKeyForUser(sub), '1');
+    else window.localStorage.removeItem(dirtyKeyForUser(sub));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function addDeletedId(
+  deletedIds: DeletedIds | undefined,
+  bucket: keyof DeletedIds,
+  id: string
+): DeletedIds {
+  const current = deletedIds?.[bucket] ?? [];
+  const nextSet = new Set(current);
+  nextSet.add(id);
+  return {
+    ...(deletedIds ?? {}),
+    [bucket]: Array.from(nextSet).sort(),
+  };
+}
+
+function hasLocalDiffFromRemote(remote: VitalisProfile, merged: VitalisProfile): boolean {
+  const r = stripScanImages(remote);
+  const m = stripScanImages(merged);
+  const { updatedAt: _ru, ...rRest } = r;
+  const { updatedAt: _mu, ...mRest } = m;
+  return JSON.stringify(rRest) !== JSON.stringify(mRest);
+}
+
 export function HealthProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
-  const [profile, setProfile] = useState<VitalisProfile>(EMPTY_PROFILE);
+  const { user, authToken, authenticated } = useAuth();
+  const [profile, setProfile] = useState<VitalisProfile>(() => normalizeProfile(EMPTY_PROFILE));
+  const [toast, setToast] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [cloudScanStatus, setCloudScanStatus] = useState<CloudScanStatusResponse | null>(null);
+  const [isScanEncryptionUnlocked, setIsScanEncryptionUnlocked] = useState(false);
+
+  const profileRef = useRef<VitalisProfile>(normalizeProfile(EMPTY_PROFILE));
+  const e2eePassphraseRef = useRef<string | null>(null);
+  const cloudReadyRef = useRef(false);
+  const versionRef = useRef<number | null>(null);
+  const dirtyRef = useRef(false);
+  const pushTimerRef = useRef<number | null>(null);
+  const syncInFlightRef = useRef(false);
+  const activeSubRef = useRef<string | null>(null);
+  const authTokenRef = useRef<string | null>(authToken);
+  const authenticatedRef = useRef<boolean>(authenticated);
+
+  authTokenRef.current = authToken;
+  authenticatedRef.current = authenticated;
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
 
   useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 3600);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  const cancelPendingPush = useCallback(() => {
+    if (pushTimerRef.current !== null) {
+      window.clearTimeout(pushTimerRef.current);
+      pushTimerRef.current = null;
+    }
+  }, []);
+
+  const commitProfileState = useCallback((next: VitalisProfile, sub?: string | null) => {
+    profileRef.current = next;
+    setProfile(next);
+    if (sub) {
+      saveLocalProfileForUser(sub, next);
+    }
+  }, []);
+
+  const markDirty = useCallback((sub: string, dirty: boolean) => {
+    dirtyRef.current = dirty;
+    saveDirtyFlag(sub, dirty);
+  }, []);
+
+  const pushProfileWithRetry = useCallback(
+    async (
+      sub: string,
+      payload: VitalisProfile,
+      baseVersion: number | null
+    ): Promise<boolean> => {
+      const token = authTokenRef.current;
+      const stripped = stripScanImages(payload);
+
+      const attempt = async (body: VitalisProfile, version: number | null) =>
+        pushCloudProfile(token, body, version);
+
+      let res = await attempt(stripped, baseVersion);
+      if (res.ok) {
+        if (activeSubRef.current !== sub) return true;
+        versionRef.current = res.version;
+        markDirty(sub, false);
+        setLastSyncedAt(res.updatedAt);
+        setSyncStatus('synced');
+        return true;
+      }
+
+      // 409 Conflict: re-merge against latest server state and retry once
+      if (activeSubRef.current !== sub) return false;
+      const reMerged = mergeProfiles(res.profile, profileRef.current);
+      commitProfileState(reMerged, sub);
+      versionRef.current = res.version;
+
+      res = await attempt(stripScanImages(reMerged), res.version);
+      if (res.ok) {
+        if (activeSubRef.current !== sub) return true;
+        versionRef.current = res.version;
+        markDirty(sub, false);
+        setLastSyncedAt(res.updatedAt);
+        setSyncStatus('synced');
+        return true;
+      }
+
+      if (activeSubRef.current !== sub) return false;
+      // Keep latest conflict snapshot locally merged so nothing is lost
+      const finalMerged = mergeProfiles(res.profile, profileRef.current);
+      commitProfileState(finalMerged, sub);
+      versionRef.current = res.version;
+      markDirty(sub, true);
+      setSyncStatus('error');
+      return false;
+    },
+    [commitProfileState, markDirty]
+  );
+
+  const flushPendingPush = useCallback(async () => {
+    const sub = activeSubRef.current;
+    if (!sub || !authenticatedRef.current || !cloudReadyRef.current) return;
+    if (!dirtyRef.current && pushTimerRef.current === null) return;
+    cancelPendingPush();
+    setSyncStatus('syncing');
+    try {
+      await pushProfileWithRetry(sub, profileRef.current, versionRef.current);
+    } catch {
+      if (activeSubRef.current === sub) {
+        markDirty(sub, true);
+        setSyncStatus('error');
+      }
+    }
+  }, [cancelPendingPush, markDirty, pushProfileWithRetry]);
+
+  // Pull cloud profile, merge with local synchronously loaded snapshot, and push if dirty/missing
+  const syncNow = useCallback(async () => {
+    const sub = user?.sub;
+    if (!authenticatedRef.current || !sub) return;
+    if (syncInFlightRef.current) return;
+
+    // Ensure ref holds latest localStorage state even if invoked before effect flush
+    if (activeSubRef.current !== sub) {
+      activeSubRef.current = sub;
+      const localInit = loadLocalProfileForUser(sub);
+      profileRef.current = localInit;
+      dirtyRef.current = loadDirtyFlag(sub);
+      setProfile(localInit);
+    }
+
+    cancelPendingPush();
+    syncInFlightRef.current = true;
+    setSyncStatus('syncing');
+
+    try {
+      const remote = await fetchCloudProfile(authTokenRef.current);
+      if (activeSubRef.current !== sub) return;
+
+      const localSnapshot = profileRef.current;
+
+      if (remote.exists && remote.profile) {
+        versionRef.current = remote.version;
+        const remoteNormalized = normalizeProfile(remote.profile);
+        const merged = mergeProfiles(remote.profile, localSnapshot);
+        commitProfileState(merged, sub);
+
+        const shouldPush =
+          dirtyRef.current || hasLocalDiffFromRemote(remoteNormalized, merged);
+
+        if (shouldPush) {
+          await pushProfileWithRetry(sub, merged, remote.version);
+        } else {
+          markDirty(sub, false);
+          setLastSyncedAt(remote.updatedAt);
+          setSyncStatus('synced');
+        }
+      } else {
+        versionRef.current = null;
+        await pushProfileWithRetry(sub, localSnapshot, null);
+      }
+
+      if (activeSubRef.current === sub) {
+        cloudReadyRef.current = true;
+      }
+    } catch {
+      if (activeSubRef.current === sub) {
+        setSyncStatus('error');
+      }
+    } finally {
+      syncInFlightRef.current = false;
+    }
+  }, [cancelPendingPush, commitProfileState, markDirty, pushProfileWithRetry, user?.sub]);
+
+  // Load localStorage synchronously into ref whenever user changes, then hydrate IndexedDB scans & sync
+  useEffect(() => {
+    let cancelled = false;
+    cancelPendingPush();
+    cloudReadyRef.current = false;
+    versionRef.current = null;
+
     if (!user?.sub) {
-      setProfile(EMPTY_PROFILE);
+      activeSubRef.current = null;
+      dirtyRef.current = false;
+      e2eePassphraseRef.current = null;
+      setIsScanEncryptionUnlocked(false);
+      setCloudScanStatus(null);
+      const empty = normalizeProfile(EMPTY_PROFILE);
+      profileRef.current = empty;
+      setProfile(empty);
+      setSyncStatus('idle');
+      setLastSyncedAt(null);
       return;
     }
-    try {
-      const raw = window.localStorage.getItem(storageKeyForUser(user.sub));
-      if (!raw) {
-        setProfile(EMPTY_PROFILE);
-        return;
-      }
-      const parsed = JSON.parse(raw) as VitalisProfile;
-      setProfile({
-        unitSystem: parsed.unitSystem === 'metric' ? 'metric' : 'imperial',
-        heightCm: typeof parsed.heightCm === 'number' ? parsed.heightCm : null,
-        targetWeightKg: typeof parsed.targetWeightKg === 'number' ? parsed.targetWeightKg : null,
-        measurements: Array.isArray(parsed.measurements)
-          ? sortMeasurementsChronologically(parsed.measurements)
-          : [],
+
+    const userSub = user.sub;
+    activeSubRef.current = userSub;
+    const baseProfile = loadLocalProfileForUser(userSub);
+    dirtyRef.current = loadDirtyFlag(userSub);
+    profileRef.current = baseProfile;
+    setProfile(baseProfile);
+
+    if (baseProfile.scans.length > 0) {
+      void getAllScanImagesForUser(userSub).then((imagesMap) => {
+        if (cancelled || activeSubRef.current !== userSub) return;
+        const hydrated: VitalisProfile = {
+          ...profileRef.current,
+          scans: profileRef.current.scans.map((scan) =>
+            imagesMap[scan.id] ? { ...scan, imageDataUrl: imagesMap[scan.id] } : scan
+          ),
+        };
+        profileRef.current = hydrated;
+        setProfile(hydrated);
       });
-    } catch {
-      setProfile(EMPTY_PROFILE);
     }
-  }, [user?.sub]);
+
+    if (authenticated) {
+      void syncNow();
+      void fetchCloudScanStatus(authTokenRef.current)
+        .then((status) => {
+          if (!cancelled && activeSubRef.current === userSub) {
+            setCloudScanStatus(status);
+          }
+        })
+        .catch(() => {
+          if (!cancelled && activeSubRef.current === userSub) {
+            setCloudScanStatus(null);
+          }
+        });
+    } else {
+      setSyncStatus('idle');
+      setCloudScanStatus(null);
+    }
+
+    return () => {
+      cancelled = true;
+      cancelPendingPush();
+    };
+  }, [authenticated, cancelPendingPush, syncNow, user?.sub]);
+
+  // Flush pending push on online, visibilitychange (hidden), and pagehide
+  useEffect(() => {
+    const onOnline = () => {
+      if (!authenticatedRef.current || !activeSubRef.current) return;
+      if (dirtyRef.current || !cloudReadyRef.current) {
+        void syncNow();
+      } else {
+        void flushPendingPush();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushPendingPush();
+      }
+    };
+    const onPageHide = () => {
+      void flushPendingPush();
+    };
+
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [flushPendingPush, syncNow]);
 
   const persist = useCallback(
-    (next: VitalisProfile) => {
-      setProfile(next);
-      if (!user?.sub) return;
-      try {
-        window.localStorage.setItem(storageKeyForUser(user.sub), JSON.stringify(next));
-      } catch {
-        // Ignore storage write errors
+    (nextRaw: VitalisProfile) => {
+      const stamped: VitalisProfile = {
+        ...nextRaw,
+        updatedAt: new Date().toISOString(),
+      };
+      const sub = activeSubRef.current;
+      commitProfileState(stamped, sub);
+      if (!sub) return;
+
+      markDirty(sub, true);
+
+      if (authenticatedRef.current && cloudReadyRef.current) {
+        cancelPendingPush();
+        setSyncStatus('syncing');
+        pushTimerRef.current = window.setTimeout(() => {
+          pushTimerRef.current = null;
+          void pushProfileWithRetry(sub, profileRef.current, versionRef.current).catch(() => {
+            if (activeSubRef.current === sub) {
+              markDirty(sub, true);
+              setSyncStatus('error');
+            }
+          });
+        }, 700);
       }
     },
-    [user?.sub]
+    [cancelPendingPush, commitProfileState, markDirty, pushProfileWithRetry]
   );
 
   const addMeasurement = useCallback(
     (input: NewMeasurementInput) => {
-      const bmi = calculateBmi(input.weightKg, input.heightCm);
+      const cur = profileRef.current;
+      const weightKg = Math.round(input.weightKg * 100) / 100;
+      const heightCm = Math.round(input.heightCm * 10) / 10;
+      const bmi = calculateBmi(weightKg, heightCm);
       const entry: BodyMeasurement = {
         id: crypto.randomUUID(),
         recordedAt: input.recordedAt,
-        weightKg: Math.round(input.weightKg * 100) / 100,
-        heightCm: Math.round(input.heightCm * 10) / 10,
+        weightKg,
+        heightCm,
         bmi,
         restingHrBpm: input.restingHrBpm,
         waistCm: input.waistCm,
         bodyFatPct: input.bodyFatPct,
         notes: input.notes?.trim() || undefined,
       };
-      const next: VitalisProfile = {
-        ...profile,
-        heightCm: entry.heightCm,
-        measurements: sortMeasurementsChronologically([...profile.measurements, entry]),
+      const nextRegional: RegionalBiometrics = {
+        ...cur.regional,
+        ...(typeof input.bodyFatPct === 'number'
+          ? { bodyFatPct: input.bodyFatPct, updatedAt: new Date().toISOString() }
+          : {}),
       };
-      persist(next);
+      persist({
+        ...cur,
+        heightCm: entry.heightCm,
+        regional: nextRegional,
+        measurements: sortMeasurementsChronologically([...cur.measurements, entry]),
+      });
+      showToast(`Logged body check-in · BMI ${bmi.toFixed(1)}`);
     },
-    [persist, profile]
+    [persist, showToast]
+  );
+
+  const updateRegionalBiometrics = useCallback(
+    (patch: RegionalBiometricsPatch, label = 'Regional metrics') => {
+      const cur = profileRef.current;
+      const nowIso = new Date().toISOString();
+      const nextRegional: RegionalBiometrics = { ...cur.regional };
+      const mutable = nextRegional as Record<string, unknown>;
+      const loggedValues: Record<string, number> = {};
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === undefined) continue;
+        if (v === null) {
+          delete mutable[k];
+        } else {
+          mutable[k] = v;
+          if (k !== 'updatedAt' && typeof v === 'number' && Number.isFinite(v)) {
+            loggedValues[k] = v;
+          }
+        }
+      }
+      nextRegional.updatedAt = nowIso;
+
+      const existingHistory = cur.regionalHistory ?? [];
+      const nextHistory = [...existingHistory];
+      if (nextHistory.length === 0) {
+        const snapshotValues: Record<string, number> = {};
+        for (const [k, v] of Object.entries(cur.regional)) {
+          if (k !== 'updatedAt' && typeof v === 'number' && Number.isFinite(v)) {
+            snapshotValues[k] = v;
+          }
+        }
+        if (Object.keys(snapshotValues).length > 0) {
+          nextHistory.push({
+            id: crypto.randomUUID(),
+            recordedAt: cur.regional.updatedAt || nowIso,
+            source: 'Previous snapshot',
+            values: snapshotValues,
+          });
+        }
+      }
+      if (Object.keys(loggedValues).length > 0) {
+        nextHistory.push({
+          id: crypto.randomUUID(),
+          recordedAt: nowIso,
+          source: label,
+          values: loggedValues,
+        });
+      }
+
+      persist({
+        ...cur,
+        regional: nextRegional,
+        regionalHistory: sortRegionalHistoryChronologically(nextHistory),
+      });
+      showToast(`Saved ${label.toLowerCase()}`);
+    },
+    [persist, showToast]
+  );
+
+  const deleteRegionalHistoryEntry = useCallback(
+    (id: string) => {
+      const cur = profileRef.current;
+      const nextHistory = (cur.regionalHistory ?? []).filter((e) => e.id !== id);
+      const prevDeleted = cur.deletedIds?.regionalHistory ?? [];
+      const deletedRegionalHistory = prevDeleted.includes(id) ? prevDeleted : [...prevDeleted, id];
+      persist({
+        ...cur,
+        regionalHistory: nextHistory,
+        deletedIds: {
+          ...cur.deletedIds,
+          regionalHistory: deletedRegionalHistory,
+        },
+      });
+      showToast('Removed metric history entry');
+    },
+    [persist, showToast]
+  );
+
+  const importMeasurements = useCallback(
+    (items: NewMeasurementInput[]): number => {
+      if (items.length === 0) return 0;
+      const cur = profileRef.current;
+      const newEntries: BodyMeasurement[] = items.map((input) => {
+        const weightKg = Math.round(input.weightKg * 100) / 100;
+        const heightCm = Math.round(input.heightCm * 10) / 10;
+        return {
+          id: crypto.randomUUID(),
+          recordedAt: input.recordedAt,
+          weightKg,
+          heightCm,
+          bmi: calculateBmi(weightKg, heightCm),
+          restingHrBpm: input.restingHrBpm,
+          waistCm: input.waistCm,
+          bodyFatPct: input.bodyFatPct,
+          notes: input.notes?.trim() || 'Imported via FHIR R4',
+        };
+      });
+      const merged = sortMeasurementsChronologically([...cur.measurements, ...newEntries]);
+      const latestHeight = merged[merged.length - 1]?.heightCm ?? cur.heightCm;
+      persist({
+        ...cur,
+        heightCm: latestHeight,
+        measurements: merged,
+      });
+      showToast(`Imported ${newEntries.length} FHIR observation record(s)`);
+      return newEntries.length;
+    },
+    [persist, showToast]
   );
 
   const deleteMeasurement = useCallback(
     (id: string) => {
+      const cur = profileRef.current;
       persist({
-        ...profile,
-        measurements: profile.measurements.filter((m) => m.id !== id),
+        ...cur,
+        measurements: cur.measurements.filter((m) => m.id !== id),
+        deletedIds: addDeletedId(cur.deletedIds, 'measurements', id),
+      });
+      showToast('Measurement removed');
+    },
+    [persist, showToast]
+  );
+
+  const addWorkoutSet = useCallback(
+    (input: NewWorkoutSetInput) => {
+      const cur = profileRef.current;
+      const entry: WorkoutSetEntry = {
+        id: crypto.randomUUID(),
+        recordedAt: input.recordedAt,
+        exercise: input.exercise.trim(),
+        zone: input.zone,
+        weightKg: Math.max(0, Math.round(input.weightKg * 100) / 100),
+        reps: Math.max(1, Math.round(input.reps)),
+        sets: Math.max(1, Math.round(input.sets)),
+        rpe: input.rpe,
+        notes: input.notes?.trim() || undefined,
+      };
+      persist({
+        ...cur,
+        workouts: sortWorkoutsChronologically([...cur.workouts, entry]),
+      });
+      showToast(`Logged ${entry.exercise} (${entry.sets}×${entry.reps})`);
+    },
+    [persist, showToast]
+  );
+
+  const deleteWorkoutSet = useCallback(
+    (id: string) => {
+      const cur = profileRef.current;
+      persist({
+        ...cur,
+        workouts: cur.workouts.filter((w) => w.id !== id),
+        deletedIds: addDeletedId(cur.deletedIds, 'workouts', id),
+      });
+      showToast('Workout entry removed');
+    },
+    [persist, showToast]
+  );
+
+  const refreshCloudScanStatus = useCallback(async (): Promise<CloudScanStatusResponse | null> => {
+    if (!authenticatedRef.current) {
+      setCloudScanStatus(null);
+      return null;
+    }
+    try {
+      const status = await fetchCloudScanStatus(authTokenRef.current);
+      setCloudScanStatus(status);
+      return status;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const unlockScanEncryption = useCallback(
+    (passphrase: string): boolean => {
+      const trimmed = passphrase;
+      if (!trimmed || trimmed.length === 0) return false;
+      e2eePassphraseRef.current = trimmed;
+      setIsScanEncryptionUnlocked(true);
+      showToast('E2EE passphrase unlocked for this session');
+      return true;
+    },
+    [showToast]
+  );
+
+  const lockScanEncryption = useCallback(() => {
+    e2eePassphraseRef.current = null;
+    setIsScanEncryptionUnlocked(false);
+    showToast('E2EE passphrase locked');
+  }, [showToast]);
+
+  const uploadScanToCloud = useCallback(
+    async (
+      scanId: string,
+      dataUrl: string,
+      meta?: { cutout?: boolean; mime?: string }
+    ): Promise<{ ok: boolean; encrypted?: boolean; reason?: string }> => {
+      const mode: ScanStorageMode = profileRef.current.scanStorageMode ?? 'local_only';
+      if (mode === 'local_only') {
+        return { ok: false, reason: 'Cloud scan storage is set to Local Only.' };
+      }
+      if (!authenticatedRef.current) {
+        return { ok: false, reason: 'Sign in with PyIntel to back up scans to R2.' };
+      }
+
+      const encrypted = mode === 'e2ee_r2';
+      const passphrase = e2eePassphraseRef.current;
+      if (encrypted && !passphrase) {
+        return {
+          ok: false,
+          reason: 'Saved locally — unlock your E2EE passphrase to back up this scan.',
+        };
+      }
+
+      let decoded: { bytes: Uint8Array; mime: string };
+      try {
+        decoded = dataUrlToBytes(dataUrl);
+      } catch {
+        return { ok: false, reason: 'Could not encode scan image for upload.' };
+      }
+
+      const mime = (meta?.mime || decoded.mime || 'image/webp').toLowerCase();
+      const cutout = Boolean(meta?.cutout);
+
+      try {
+        const payload = encrypted
+          ? await encryptScanBytes(decoded.bytes, passphrase!)
+          : decoded.bytes;
+        await uploadCloudScanImage(authTokenRef.current, scanId, payload, {
+          encrypted,
+          mime,
+          cutout,
+        });
+        const cur = profileRef.current;
+        const nextScans = cur.scans.map((s) =>
+          s.id === scanId
+            ? {
+                ...s,
+                cloudStored: true,
+                cloudEncrypted: encrypted,
+                cutoutRemoved: cutout || s.cutoutRemoved,
+                imageMime: mime,
+              }
+            : s
+        );
+        persist({ ...cur, scans: nextScans });
+        return { ok: true, encrypted };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Cloud scan upload failed.';
+        return { ok: false, reason: msg };
+      }
+    },
+    [persist]
+  );
+
+  const fetchScanFromCloud = useCallback(
+    async (
+      scanId: string
+    ): Promise<{ ok: boolean; dataUrl?: string; needsPassphrase?: boolean; reason?: string }> => {
+      if (!authenticatedRef.current) {
+        return { ok: false, reason: 'Sign in with PyIntel to fetch cloud scans.' };
+      }
+      const sub = activeSubRef.current;
+      try {
+        const remote = await fetchCloudScanImage(authTokenRef.current, scanId);
+        const needsDecrypt = remote.encrypted || isVtlsEnvelope(remote.bytes);
+        let plainBytes = remote.bytes;
+        if (needsDecrypt) {
+          const passphrase = e2eePassphraseRef.current;
+          if (!passphrase) {
+            return {
+              ok: false,
+              needsPassphrase: true,
+              reason: 'Unlock your E2EE passphrase to decrypt this scan.',
+            };
+          }
+          plainBytes = await decryptScanBytes(remote.bytes, passphrase);
+        }
+        const mime = remote.mime || 'image/webp';
+        const dataUrl = bytesToDataUrl(plainBytes, mime);
+        if (sub) {
+          await saveScanImage(sub, scanId, dataUrl);
+        }
+        if (activeSubRef.current === sub) {
+          const cur = profileRef.current;
+          const next: VitalisProfile = {
+            ...cur,
+            scans: cur.scans.map((s) =>
+              s.id === scanId
+                ? {
+                    ...s,
+                    imageDataUrl: dataUrl,
+                    cloudStored: true,
+                    cloudEncrypted: needsDecrypt,
+                    cutoutRemoved: remote.cutout || s.cutoutRemoved,
+                    imageMime: mime,
+                  }
+                : s
+            ),
+          };
+          profileRef.current = next;
+          setProfile(next);
+        }
+        return { ok: true, dataUrl };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not fetch scan from R2.';
+        return { ok: false, reason: msg };
+      }
+    },
+    []
+  );
+
+  const deleteCloudScan = useCallback(async (scanId: string): Promise<void> => {
+    if (!authenticatedRef.current) return;
+    try {
+      await deleteCloudScanImage(authTokenRef.current, scanId);
+    } catch {
+      // Best-effort delete (e.g., offline or R2 disabled)
+    }
+  }, []);
+
+  const addBodyScan = useCallback(
+    async (input: Omit<BodyScanRecord, 'id'>) => {
+      const id = crypto.randomUUID();
+      const sub = activeSubRef.current;
+      if (sub && input.imageDataUrl) {
+        await saveScanImage(sub, id, input.imageDataUrl);
+      }
+      const cur = profileRef.current;
+      const entry: BodyScanRecord = {
+        ...input,
+        id,
+        notes: input.notes?.trim() || undefined,
+      };
+      persist({
+        ...cur,
+        scans: sortScansChronologically([...cur.scans, entry]),
+      });
+
+      const mode: ScanStorageMode = cur.scanStorageMode ?? 'local_only';
+      if (mode !== 'local_only' && authenticatedRef.current && input.imageDataUrl) {
+        const uploadRes = await uploadScanToCloud(id, input.imageDataUrl, {
+          cutout: input.cutoutRemoved,
+          mime: input.imageMime,
+        });
+        if (uploadRes.ok) {
+          showToast(
+            uploadRes.encrypted
+              ? `Saved ${input.angle} scan (E2EE backed up to R2)`
+              : `Saved ${input.angle} scan (backed up to R2)`
+          );
+        } else {
+          showToast(uploadRes.reason || `Saved ${input.angle} scan on-device`);
+        }
+        return;
+      }
+
+      showToast(`Saved ${input.angle} scan on-device`);
+    },
+    [persist, showToast, uploadScanToCloud]
+  );
+
+  const deleteBodyScan = useCallback(
+    async (id: string) => {
+      const existing = profileRef.current.scans.find((s) => s.id === id);
+      await deleteScanImage(id);
+      if (existing?.cloudStored) {
+        void deleteCloudScan(id);
+      }
+      const cur = profileRef.current;
+      persist({
+        ...cur,
+        scans: cur.scans.filter((s) => s.id !== id),
+        deletedIds: addDeletedId(cur.deletedIds, 'scans', id),
+      });
+      showToast(existing?.cloudStored ? 'Scan removed from device & cloud' : 'Scan removed from device');
+    },
+    [deleteCloudScan, persist, showToast]
+  );
+
+  const addGoal = useCallback(
+    (input: Omit<GoalMilestone, 'id'>) => {
+      const cur = profileRef.current;
+      const entry: GoalMilestone = {
+        ...input,
+        id: crypto.randomUUID(),
+        title: input.title.trim(),
+        unit: input.unit.trim(),
+        notes: input.notes?.trim() || undefined,
+      };
+      persist({
+        ...cur,
+        goals: [...cur.goals, entry],
+      });
+      showToast(`Added goal · ${entry.title}`);
+    },
+    [persist, showToast]
+  );
+
+  const updateGoal = useCallback(
+    (id: string, patch: Partial<Omit<GoalMilestone, 'id'>>) => {
+      const cur = profileRef.current;
+      persist({
+        ...cur,
+        goals: cur.goals.map((g) => (g.id === id ? { ...g, ...patch } : g)),
+      });
+      showToast('Goal updated');
+    },
+    [persist, showToast]
+  );
+
+  const deleteGoal = useCallback(
+    (id: string) => {
+      const cur = profileRef.current;
+      persist({
+        ...cur,
+        goals: cur.goals.filter((g) => g.id !== id),
+        deletedIds: addDeletedId(cur.deletedIds, 'goals', id),
+      });
+      showToast('Goal removed');
+    },
+    [persist, showToast]
+  );
+
+  const importLabReports = useCallback(
+    (incoming: LabReportRecord[]): number => {
+      if (incoming.length === 0) return 0;
+      const cur = profileRef.current;
+      const byKey = new Map<string, LabReportRecord>();
+      for (const existing of cur.labReports ?? []) {
+        byKey.set(labReportContentKey(existing), existing);
+      }
+      for (const report of incoming) {
+        byKey.set(labReportContentKey(report), report);
+      }
+      const merged = sortLabReportsChronologically(Array.from(byKey.values()));
+      persist({
+        ...cur,
+        labReports: merged,
+      });
+      const markerTotal = incoming.reduce((acc, r) => acc + r.markers.length, 0);
+      showToast(`Saved ${incoming.length} lab report(s) · ${markerTotal} biomarkers`);
+      return incoming.length;
+    },
+    [persist, showToast]
+  );
+
+  const deleteLabReport = useCallback(
+    (id: string) => {
+      const cur = profileRef.current;
+      persist({
+        ...cur,
+        labReports: (cur.labReports ?? []).filter((r) => r.id !== id),
+        deletedIds: addDeletedId(cur.deletedIds, 'labReports', id),
+      });
+      showToast('Lab report removed');
+    },
+    [persist, showToast]
+  );
+
+  const updateCalibration = useCallback(
+    (patch: Partial<ScanCalibration>) => {
+      const cur = profileRef.current;
+      persist({
+        ...cur,
+        calibration: {
+          ...(cur.calibration ?? {}),
+          ...patch,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+      showToast('Saved personal scan calibration');
+    },
+    [persist, showToast]
+  );
+
+  const setPrivacyPinHash = useCallback(
+    (privacyPinHash: string | null) => {
+      const cur = profileRef.current;
+      persist({
+        ...cur,
+        privacyPinHash,
+      });
+      showToast(privacyPinHash ? 'Vault PIN lock enabled' : 'Vault PIN lock removed');
+    },
+    [persist, showToast]
+  );
+
+  const setScanStorageMode = useCallback(
+    (scanStorageMode: ScanStorageMode) => {
+      const cur = profileRef.current;
+      persist({ ...cur, scanStorageMode });
+      const label =
+        scanStorageMode === 'local_only'
+          ? 'Local Only'
+          : scanStorageMode === 'private_r2'
+            ? 'Private Auth-Gated R2'
+            : 'Zero-Knowledge E2EE in R2';
+      showToast(`Scan backup mode: ${label}`);
+    },
+    [persist, showToast]
+  );
+
+  const setScanBgModel = useCallback(
+    (scanBgModel: ScanBgModel) => {
+      const cur = profileRef.current;
+      persist({ ...cur, scanBgModel });
+      showToast(
+        scanBgModel === 'play_services'
+          ? 'BG model preference: Play Services Subject Segmentation'
+          : 'BG model preference: TFLite Selfie Segmenter'
+      );
+    },
+    [persist, showToast]
+  );
+
+  const setBiometricProfile = useCallback(
+    (patch: BiometricProfilePatch) => {
+      const cur = profileRef.current;
+      const next: VitalisProfile = { ...cur };
+      if (patch.ageYears !== undefined) {
+        next.ageYears =
+          patch.ageYears !== null && Number.isFinite(patch.ageYears) ? patch.ageYears : null;
+      }
+      if (patch.biologicalSex !== undefined) {
+        next.biologicalSex =
+          patch.biologicalSex === 'male' || patch.biologicalSex === 'female'
+            ? patch.biologicalSex
+            : null;
+      }
+      if (patch.activityMultiplier !== undefined) {
+        next.activityMultiplier =
+          patch.activityMultiplier !== null && Number.isFinite(patch.activityMultiplier)
+            ? patch.activityMultiplier
+            : null;
+      }
+      persist(next);
+      showToast('Saved biometric profile');
+    },
+    [persist, showToast]
+  );
+
+  const toggleHabitForDate = useCallback(
+    (date: string, key: keyof Omit<HabitDayLog, 'date'>) => {
+      const cur = profileRef.current;
+      const existingList = cur.habits ?? [];
+      const found = existingList.find((h) => h.date === date);
+      const nextHabits: HabitDayLog[] = found
+        ? existingList.map((h) => (h.date === date ? { ...h, [key]: !h[key] } : h))
+        : [...existingList, { date, [key]: true }];
+      persist({
+        ...cur,
+        habits: nextHabits,
       });
     },
-    [persist, profile]
+    [persist]
   );
 
   const setUnitSystem = useCallback(
     (unitSystem: UnitSystem) => {
-      persist({ ...profile, unitSystem });
+      persist({ ...profileRef.current, unitSystem });
     },
-    [persist, profile]
+    [persist]
   );
 
   const setTargetWeightKg = useCallback(
     (targetWeightKg: number | null) => {
-      persist({ ...profile, targetWeightKg });
+      persist({ ...profileRef.current, targetWeightKg });
     },
-    [persist, profile]
+    [persist]
   );
 
+  const clearLocalCache = useCallback(() => {
+    cancelPendingPush();
+    const sub = activeSubRef.current;
+    if (sub) {
+      void clearScanImagesForUser(sub);
+      try {
+        window.localStorage.removeItem(storageKeyForUser(sub));
+        window.localStorage.removeItem(dirtyKeyForUser(sub));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    const empty = normalizeProfile(EMPTY_PROFILE);
+    profileRef.current = empty;
+    dirtyRef.current = false;
+    versionRef.current = null;
+    cloudReadyRef.current = false;
+    setProfile(empty);
+    setLastSyncedAt(null);
+    setSyncStatus('idle');
+    showToast('Local cache cleared (cloud backup untouched)');
+  }, [cancelPendingPush, showToast]);
+
   const clearAllData = useCallback(() => {
-    persist(EMPTY_PROFILE);
-  }, [persist]);
+    cancelPendingPush();
+    const sub = activeSubRef.current;
+    if (sub) {
+      void clearScanImagesForUser(sub);
+    }
+    const wiped: VitalisProfile = {
+      ...normalizeProfile(EMPTY_PROFILE),
+      updatedAt: new Date().toISOString(),
+    };
+    commitProfileState(wiped, sub);
+    if (sub && authenticatedRef.current) {
+      markDirty(sub, true);
+      setSyncStatus('syncing');
+      void pushCloudProfile(authTokenRef.current, stripScanImages(wiped), versionRef.current)
+        .then((res) => {
+          if (activeSubRef.current !== sub) return;
+          if (res.ok) {
+            versionRef.current = res.version;
+            markDirty(sub, false);
+            setLastSyncedAt(res.updatedAt);
+            setSyncStatus('synced');
+          } else {
+            // Force overwrite with wiped snapshot after server returned current version
+            versionRef.current = res.version;
+            return pushCloudProfile(authTokenRef.current, stripScanImages(wiped), res.version).then(
+              (retry) => {
+                if (activeSubRef.current !== sub) return;
+                if (retry.ok) {
+                  versionRef.current = retry.version;
+                  markDirty(sub, false);
+                  setLastSyncedAt(retry.updatedAt);
+                  setSyncStatus('synced');
+                } else {
+                  setSyncStatus('error');
+                }
+              }
+            );
+          }
+        })
+        .catch(() => {
+          if (activeSubRef.current === sub) {
+            setSyncStatus('error');
+          }
+        });
+    }
+    showToast('All Vitalis data cleared');
+  }, [cancelPendingPush, commitProfileState, markDirty, showToast]);
 
   const latestMeasurement =
     profile.measurements.length > 0
       ? profile.measurements[profile.measurements.length - 1]
+      : null;
+
+  const previousMeasurement =
+    profile.measurements.length > 1
+      ? profile.measurements[profile.measurements.length - 2]
       : null;
 
   return (
@@ -140,11 +1202,44 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
       value={{
         profile,
         latestMeasurement,
+        previousMeasurement,
+        toast,
+        dismissToast: () => setToast(null),
         addMeasurement,
+        updateRegionalBiometrics,
+        deleteRegionalHistoryEntry,
+        importMeasurements,
         deleteMeasurement,
+        addWorkoutSet,
+        deleteWorkoutSet,
+        addBodyScan,
+        deleteBodyScan,
+        addGoal,
+        updateGoal,
+        deleteGoal,
+        importLabReports,
+        deleteLabReport,
+        updateCalibration,
+        setPrivacyPinHash,
+        setScanStorageMode,
+        setScanBgModel,
+        cloudScanStatus,
+        refreshCloudScanStatus,
+        isScanEncryptionUnlocked,
+        unlockScanEncryption,
+        lockScanEncryption,
+        uploadScanToCloud,
+        fetchScanFromCloud,
+        deleteCloudScan,
+        setBiometricProfile,
+        toggleHabitForDate,
         setUnitSystem,
         setTargetWeightKg,
+        clearLocalCache,
         clearAllData,
+        syncStatus,
+        lastSyncedAt,
+        syncNow,
       }}
     >
       {children}

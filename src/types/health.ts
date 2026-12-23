@@ -1,17 +1,76 @@
 export type ThemeMode = 'light' | 'dark' | 'auto';
 export type UnitSystem = 'imperial' | 'metric';
-export type ActiveView = 'body-overview' | 'trends' | 'settings';
+export type ActiveView =
+  | 'body-overview'
+  | 'body-scan'
+  | 'workouts'
+  | 'nutrition'
+  | 'trends'
+  | 'fhir-vault'
+  | 'health-tools'
+  | 'settings';
 export type BodyRegionId = 'head' | 'chest' | 'core' | 'arms' | 'legs';
+export type BodyViewSelection = 'full' | BodyRegionId;
+export type BodyLayerMode = 'all' | 'cardio' | 'muscular' | 'metabolic';
+export type ScanAngle = 'front' | 'side' | 'back';
+export type ScanStorageMode = 'local_only' | 'private_r2' | 'e2ee_r2';
+export type ScanBgModel = 'play_services' | 'tflite';
+
+export interface ScanCalibration {
+  chestFactor?: number;
+  waistFactor?: number;
+  hipFactor?: number;
+  updatedAt?: string;
+}
+
+export interface HabitDayLog {
+  date: string; // Local ISO date YYYY-MM-DD
+  weighedIn?: boolean;
+  trained?: boolean;
+  scanned?: boolean;
+  hydrated?: boolean;
+  stepsHit?: boolean;
+}
+
+export interface BodyScanRecord {
+  id: string;
+  recordedAt: string; // ISO date YYYY-MM-DD
+  angle: ScanAngle;
+  imageDataUrl: string; // Compressed local data URL (stays on-device unless user enables R2 sync)
+  cloudStored?: boolean;
+  cloudEncrypted?: boolean;
+  cutoutRemoved?: boolean;
+  imageMime?: string;
+  weightKg?: number;
+  waistCm?: number;
+  chestCm?: number;
+  hipsCm?: number;
+  bodyFatPct?: number;
+  notes?: string;
+}
+
+export interface GoalMilestone {
+  id: string;
+  title: string;
+  metric: 'weight' | 'waist' | 'bodyFat' | 'strength' | 'custom';
+  startValue?: number;
+  targetValue: number;
+  currentValue?: number;
+  unit: string;
+  targetDate?: string; // ISO date YYYY-MM-DD
+  notes?: string;
+}
 
 export interface AuthUser {
   sub: string;
   name?: string;
   email?: string;
+  authMethod?: 'pyintel_sso' | 'api_key' | 'local_preview';
 }
 
 export interface BodyMeasurement {
   id: string;
-  recordedAt: string; // ISO date or timestamp
+  recordedAt: string; // ISO date YYYY-MM-DD
   weightKg: number;
   heightCm: number;
   bmi: number;
@@ -21,11 +80,126 @@ export interface BodyMeasurement {
   notes?: string;
 }
 
+export interface RegionalBiometrics {
+  updatedAt?: string;
+  // Head, Stature & Recovery
+  neckCm?: number;
+  sleepHours?: number;
+  hrvMs?: number;
+  hydrationLiters?: number;
+  // Chest & Cardiopulmonary
+  chestCm?: number;
+  chestBreadthCm?: number;
+  shoulderCm?: number;
+  systolicBp?: number;
+  diastolicBp?: number;
+  spo2Pct?: number;
+  respirationBpm?: number;
+  // Core & Metabolic
+  hipsCm?: number;
+  bodyFatPct?: number;
+  // Arms & Upper Frame
+  bicepRightCm?: number;
+  bicepLeftCm?: number;
+  forearmCm?: number;
+  gripStrengthKg?: number;
+  // Legs & Lower Kinetic Chain
+  thighCm?: number;
+  calfCm?: number;
+  dailySteps?: number;
+}
+
+export interface RegionalBiometricsEntry {
+  id: string;
+  recordedAt: string; // Full ISO timestamp
+  source?: string; // e.g. 'Chest & Cardio', 'Head & Recovery', 'Caliper Lab'
+  values: Omit<RegionalBiometrics, 'updatedAt'>;
+}
+
+export interface WorkoutSetEntry {
+  id: string;
+  recordedAt: string; // ISO date YYYY-MM-DD
+  exercise: string;
+  zone: BodyRegionId;
+  weightKg: number; // 0 for bodyweight
+  reps: number;
+  sets: number;
+  rpe?: number;
+  notes?: string;
+}
+
+export type LabFlag = 'normal' | 'low' | 'high' | 'unknown';
+export type LabCategory =
+  | 'metabolic'
+  | 'lipids'
+  | 'cbc'
+  | 'vitamins_iron'
+  | 'thyroid'
+  | 'other';
+
+export interface LabMarkerResult {
+  id: string;
+  name: string;
+  canonicalKey: string;
+  category: LabCategory;
+  value: number | null;
+  valueText?: string;
+  qualifier?: '<' | '>' | '<=' | '>=';
+  unit: string;
+  refLow?: number;
+  refHigh?: number;
+  refText?: string;
+  flag: LabFlag;
+  loincCode?: string;
+  panelName: string;
+  collectedAt: string; // Local ISO YYYY-MM-DD
+  notes?: string;
+}
+
+export interface LabReportRecord {
+  id: string;
+  panelName: string;
+  collectedAt: string; // Local ISO YYYY-MM-DD
+  dateEstimated?: boolean;
+  sourceFileName: string;
+  provider?: string;
+  labName?: string;
+  specimen?: string;
+  status?: string;
+  importedAt: string;
+  markers: LabMarkerResult[];
+}
+
+export interface DeletedIds {
+  measurements?: string[];
+  workouts?: string[];
+  scans?: string[];
+  goals?: string[];
+  labReports?: string[];
+  regionalHistory?: string[];
+}
+
 export interface VitalisProfile {
   unitSystem: UnitSystem;
   heightCm: number | null;
   targetWeightKg: number | null;
+  ageYears?: number | null;
+  biologicalSex?: 'male' | 'female' | null;
+  activityMultiplier?: number | null;
   measurements: BodyMeasurement[];
+  workouts: WorkoutSetEntry[];
+  regional: RegionalBiometrics;
+  regionalHistory?: RegionalBiometricsEntry[];
+  scans: BodyScanRecord[];
+  goals: GoalMilestone[];
+  labReports?: LabReportRecord[];
+  calibration?: ScanCalibration;
+  privacyPinHash?: string | null;
+  scanStorageMode?: ScanStorageMode;
+  scanBgModel?: ScanBgModel;
+  habits?: HabitDayLog[];
+  deletedIds?: DeletedIds;
+  updatedAt?: string;
 }
 
 export type BmiCategory = 'Underweight' | 'Healthy Weight' | 'Overweight' | 'Obesity';

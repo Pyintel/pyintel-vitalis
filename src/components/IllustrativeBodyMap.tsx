@@ -1,225 +1,248 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { motion } from 'motion/react';
-import type { BodyMeasurement, BodyRegionId, UnitSystem } from '../types/health';
-import { classifyBmi, kgToLbs } from '../utils/bmiMath';
+import anatomicalFigureImg from '../assets/images/anatomical-figure.png';
+import type {
+  BodyMeasurement,
+  BodyRegionId,
+  BodyViewSelection,
+  RegionalBiometrics,
+  UnitSystem,
+  WorkoutSetEntry,
+} from '../types/health';
+import { cmToFeetInches, cmToInches, kgToLbs } from '../utils/bmiMath';
 
 interface IllustrativeBodyMapProps {
   latest: BodyMeasurement | null;
+  regional?: RegionalBiometrics;
+  workouts: WorkoutSetEntry[];
   unitSystem: UnitSystem;
-  selectedRegion: BodyRegionId;
-  onSelectRegion: (region: BodyRegionId) => void;
+  selectedRegion: BodyViewSelection;
+  onSelectRegion: (region: BodyViewSelection) => void;
+  variant?: 'stage' | 'card';
 }
 
-const REGION_LABELS: Record<BodyRegionId, string> = {
-  head: 'Cranial & Height Frame',
-  chest: 'Cardiorespiratory & HR',
-  core: 'Core Mass & BMI Index',
-  arms: 'Upper Frame & Reach',
-  legs: 'Lower Frame & Stature',
-};
+const HOTSPOT_NODES: Array<{
+  id: BodyRegionId;
+  shortLabel: string;
+  fullLabel: string;
+  pinX: number;
+  pinY: number;
+  auraY: string;
+}> = [
+  {
+    id: 'head',
+    shortLabel: 'Head',
+    fullLabel: 'Head, Neck & Recovery',
+    pinX: 50,
+    pinY: 8.5,
+    auraY: '14%',
+  },
+  {
+    id: 'chest',
+    shortLabel: 'Chest',
+    fullLabel: 'Chest & Cardiopulmonary',
+    pinX: 56,
+    pinY: 23.5,
+    auraY: '27%',
+  },
+  {
+    id: 'core',
+    shortLabel: 'Core',
+    fullLabel: 'Core, Waist & Metabolic',
+    pinX: 50,
+    pinY: 36.5,
+    auraY: '41%',
+  },
+  {
+    id: 'arms',
+    shortLabel: 'Arms',
+    fullLabel: 'Arms, Delts & Grip',
+    pinX: 19,
+    pinY: 33.5,
+    auraY: '37%',
+  },
+  {
+    id: 'legs',
+    shortLabel: 'Legs',
+    fullLabel: 'Legs & Lower Chain',
+    pinX: 38.5,
+    pinY: 60,
+    auraY: '62%',
+  },
+];
+
+const TAB_ITEMS: Array<{ id: BodyViewSelection; label: string }> = [
+  { id: 'full', label: 'All' },
+  { id: 'head', label: 'Head' },
+  { id: 'chest', label: 'Chest' },
+  { id: 'core', label: 'Core' },
+  { id: 'arms', label: 'Arms' },
+  { id: 'legs', label: 'Legs' },
+];
 
 export function IllustrativeBodyMap({
   latest,
+  regional,
+  workouts,
   unitSystem,
   selectedRegion,
   onSelectRegion,
 }: IllustrativeBodyMapProps) {
-  const bmiCategory = latest ? classifyBmi(latest.bmi) : null;
-  const formattedWeight = latest
-    ? unitSystem === 'imperial'
-      ? `${kgToLbs(latest.weightKg).toFixed(1)} lb`
-      : `${latest.weightKg.toFixed(1)} kg`
-    : '--';
+  const isImperial = unitSystem === 'imperial';
 
-  const regionFill = (id: BodyRegionId) =>
-    selectedRegion === id
-      ? 'fill-primary/20 stroke-primary'
-      : 'fill-surface-container-high/80 stroke-outline-variant hover:fill-primary/10 hover:stroke-secondary';
+  const setsByZone = useMemo(() => {
+    const counts: Record<BodyRegionId, number> = {
+      head: 0,
+      chest: 0,
+      core: 0,
+      arms: 0,
+      legs: 0,
+    };
+    for (const w of workouts) {
+      counts[w.zone] += w.sets;
+    }
+    return counts;
+  }, [workouts]);
+
+  const activeNode = HOTSPOT_NODES.find((n) => n.id === selectedRegion) || null;
+  const headerTitle = activeNode ? activeNode.fullLabel : 'Full-Body Overview';
+  const auraTop = activeNode ? activeNode.auraY : '40%';
+
+  const formatLen = (cm?: number) => {
+    if (!cm || cm <= 0) return null;
+    return isImperial ? `${cmToInches(cm).toFixed(1)}"` : `${cm.toFixed(1)} cm`;
+  };
+
+  const activeReadout = useMemo(() => {
+    if (selectedRegion === 'full') {
+      if (!latest) return 'BMI --';
+      return `BMI ${latest.bmi.toFixed(1)}`;
+    }
+    if (selectedRegion === 'head') {
+      const neck = formatLen(regional?.neckCm);
+      if (neck) return `Neck ${neck}`;
+      if (!latest) return 'Height --';
+      if (isImperial) {
+        const { feet, inches } = cmToFeetInches(latest.heightCm);
+        return `${feet}' ${inches}"`;
+      }
+      return `${latest.heightCm.toFixed(0)} cm`;
+    }
+    if (selectedRegion === 'chest') {
+      const chest = formatLen(regional?.chestCm);
+      if (chest) return `Chest ${chest}`;
+      return latest?.restingHrBpm ? `${latest.restingHrBpm} bpm` : 'HR --';
+    }
+    if (selectedRegion === 'core') {
+      const waist = formatLen(latest?.waistCm);
+      if (waist) return `Waist ${waist}`;
+      if (latest) {
+        return isImperial
+          ? `${kgToLbs(latest.weightKg).toFixed(1)} lb`
+          : `${latest.weightKg.toFixed(1)} kg`;
+      }
+      return 'Waist --';
+    }
+    if (selectedRegion === 'arms') {
+      const bicep = formatLen(regional?.bicepRightCm ?? regional?.bicepLeftCm);
+      if (bicep) return `Bicep ${bicep}`;
+      return setsByZone.arms > 0 ? `${setsByZone.arms} sets` : 'Arms --';
+    }
+    const thigh = formatLen(regional?.thighCm);
+    if (thigh) return `Thigh ${thigh}`;
+    return setsByZone.legs > 0 ? `${setsByZone.legs} sets` : 'Legs --';
+  }, [selectedRegion, latest, regional, isImperial, setsByZone]);
+
+  function handleNodeClick(id: BodyRegionId) {
+    onSelectRegion(selectedRegion === id ? 'full' : id);
+  }
 
   return (
-    <div className="relative flex flex-col items-center justify-center rounded-[28px] bg-surface-container-lowest p-5 sm:p-8 shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/25 overflow-hidden">
-      {/* Subtle botanical radial aura behind silhouette */}
-      <div
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_42%,rgba(76,175,80,0.12),transparent_62%)] dark:bg-[radial-gradient(circle_at_50%_42%,rgba(126,219,123,0.12),transparent_62%)]"
+    <div className="relative h-full flex flex-col justify-between px-2 py-1">
+      {/* Unclipped Ambient Emerald Aura directly on the open canvas */}
+      <motion.div
         aria-hidden="true"
+        animate={{ top: auraTop }}
+        transition={{ type: 'spring', stiffness: 120, damping: 22 }}
+        className="pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 rounded-full bg-logo-green/15 dark:bg-primary/14 blur-3xl"
       />
 
-      <div className="relative z-10 w-full flex items-center justify-between mb-3">
-        <div>
-          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-on-surface-variant">
-            Full-Body Telemetry
-          </span>
-          <h2 className="text-base sm:text-lg font-bold text-on-surface">
-            {REGION_LABELS[selectedRegion]}
-          </h2>
-        </div>
+      {/* Quiet Open-Canvas Region Label */}
+      <div className="relative z-10 flex items-center justify-between gap-2 px-1">
+        <h2 className="text-sm font-bold text-on-surface truncate">{headerTitle}</h2>
+        <span className="px-2.5 py-1 rounded-full bg-surface-container-lowest/85 dark:bg-surface-container/85 shadow-xs text-primary font-data text-[11px] font-semibold whitespace-nowrap shrink-0">
+          {activeReadout}
+        </span>
+      </div>
 
-        <div className="text-right">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-on-surface-variant block">
-            Current BMI
-          </span>
-          <span className="font-data text-xl sm:text-2xl font-bold text-primary">
-            {latest ? latest.bmi.toFixed(1) : '--'}
-          </span>
-          {bmiCategory && (
-            <span className="ml-2 inline-flex items-center rounded-full bg-secondary-container px-2.5 py-0.5 text-[11px] font-semibold text-on-secondary-container">
-              {bmiCategory}
-            </span>
-          )}
+      {/* Free-Standing 3D Sculpture (No Card Container) */}
+      <div className="relative z-10 flex-1 flex items-center justify-center py-2">
+        <div className="relative w-full max-w-[225px] sm:max-w-[242px] aspect-[414/1064] select-none">
+          {/* Natural Floor Contact Shadow directly on canvas */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-2 left-1/2 -translate-x-1/2 w-40 h-5 rounded-full bg-[#14331a]/14 dark:bg-black/60 blur-md"
+          />
+
+          <img
+            src={anatomicalFigureImg}
+            alt="3D sculptural body model showing anatomical muscle contours"
+            className="w-full h-full object-contain drop-shadow-[0_18px_32px_rgba(20,52,26,0.13)] dark:brightness-[0.88] dark:contrast-[1.04] pointer-events-none"
+          />
+
+          {/* Glowing Tactile Biometric Nodes */}
+          {HOTSPOT_NODES.map((zone) => {
+            const active = selectedRegion === zone.id;
+            return (
+              <button
+                key={zone.id}
+                type="button"
+                onClick={() => handleNodeClick(zone.id)}
+                aria-label={`Inspect ${zone.fullLabel}`}
+                style={{ left: `${zone.pinX}%`, top: `${zone.pinY}%` }}
+                className="group absolute -translate-x-1/2 -translate-y-1/2 w-11 h-11 rounded-full flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {active && (
+                  <motion.span
+                    layoutId="activeBodyPulse"
+                    className="absolute w-7 h-7 rounded-full bg-logo-green/35 dark:bg-primary/40 animate-ping"
+                  />
+                )}
+                <span
+                  className={`relative rounded-full transition-all duration-200 ${
+                    active
+                      ? 'w-3.5 h-3.5 bg-primary ring-4 ring-white dark:ring-[#152018] shadow-md scale-110'
+                      : 'w-2.5 h-2.5 bg-white/95 dark:bg-[#d8ebd6] ring-2 ring-primary/45 group-hover:scale-125 group-hover:bg-primary'
+                  }`}
+                />
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Responsive Illustrative Human Silhouette */}
-      <div className="relative z-10 w-full max-w-[320px] aspect-[3/4] flex items-center justify-center my-2">
-        <svg
-          viewBox="0 0 300 420"
-          className="w-full h-full drop-shadow-sm select-none"
-          role="img"
-          aria-label="Interactive illustrative full body map for BMI and body metrics"
-        >
-          <defs>
-            <linearGradient id="vitalisScanLine" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="transparent" />
-              <stop offset="50%" stopColor="currentColor" stopOpacity="0.45" />
-              <stop offset="100%" stopColor="transparent" />
-            </linearGradient>
-          </defs>
-
-          {/* Reference Vertical Axis */}
-          <line
-            x1="150"
-            y1="20"
-            x2="150"
-            y2="402"
-            className="stroke-outline-variant/45"
-            strokeDasharray="4 4"
-            strokeWidth="1"
-          />
-
-          {/* Head */}
-          <g
-            onClick={() => onSelectRegion('head')}
-            className="cursor-pointer transition-colors duration-200"
-          >
-            <path
-              d="M150 28 C166 28 176 41 176 58 C176 74 166 86 150 86 C134 86 124 74 124 58 C124 41 134 28 150 28 Z"
-              strokeWidth="2"
-              className={regionFill('head')}
-            />
-          </g>
-
-          {/* Chest / Shoulders */}
-          <g
-            onClick={() => onSelectRegion('chest')}
-            className="cursor-pointer transition-colors duration-200"
-          >
-            <path
-              d="M136 90 L164 90 L196 106 C202 109 205 117 202 127 L193 166 L107 166 L98 127 C95 117 98 109 104 106 Z"
-              strokeWidth="2"
-              className={regionFill('chest')}
-            />
-          </g>
-
-          {/* Core / Abdomen & Hips */}
-          <g
-            onClick={() => onSelectRegion('core')}
-            className="cursor-pointer transition-colors duration-200"
-          >
-            <path
-              d="M108 170 L192 170 L186 218 L194 246 C194 252 189 256 182 256 L118 256 C111 256 106 252 106 246 L114 218 Z"
-              strokeWidth="2"
-              className={regionFill('core')}
-            />
-          </g>
-
-          {/* Left & Right Arms */}
-          <g
-            onClick={() => onSelectRegion('arms')}
-            className="cursor-pointer transition-colors duration-200"
-          >
-            <path
-              d="M95 114 L74 176 L62 238 C60 245 66 250 72 248 C77 247 81 242 83 235 L95 182 L104 148 Z"
-              strokeWidth="2"
-              className={regionFill('arms')}
-            />
-            <path
-              d="M205 114 L226 176 L238 238 C240 245 234 250 228 248 C223 247 219 242 217 235 L205 182 L196 148 Z"
-              strokeWidth="2"
-              className={regionFill('arms')}
-            />
-          </g>
-
-          {/* Left & Right Legs */}
-          <g
-            onClick={() => onSelectRegion('legs')}
-            className="cursor-pointer transition-colors duration-200"
-          >
-            <path
-              d="M114 260 L146 260 L140 390 C140 397 134 402 127 402 C121 402 117 397 117 390 L114 320 Z"
-              strokeWidth="2"
-              className={regionFill('legs')}
-            />
-            <path
-              d="M154 260 L186 260 L186 320 L183 390 C183 397 179 402 173 402 C166 402 160 397 160 390 Z"
-              strokeWidth="2"
-              className={regionFill('legs')}
-            />
-          </g>
-
-          {/* Interactive Callout Pins */}
-          <g onClick={() => onSelectRegion('chest')} className="cursor-pointer">
-            <circle cx="164" cy="130" r="5" className="fill-tertiary" />
-            <line x1="169" y1="130" x2="215" y2="112" className="stroke-tertiary/70" strokeWidth="1.5" />
-            <text x="219" y="110" className="fill-on-surface-variant text-[10px] font-semibold">
-              HR
-            </text>
-            <text x="219" y="122" className="fill-on-surface text-[11px] font-bold font-data">
-              {latest?.restingHrBpm ? `${latest.restingHrBpm} bpm` : '--'}
-            </text>
-          </g>
-
-          <g onClick={() => onSelectRegion('core')} className="cursor-pointer">
-            <circle cx="150" cy="208" r="6" className="fill-primary" />
-            <line x1="144" y1="208" x2="86" y2="208" className="stroke-primary/70" strokeWidth="1.5" />
-            <text x="12" y="202" className="fill-on-surface-variant text-[10px] font-semibold">
-              WEIGHT
-            </text>
-            <text x="12" y="216" className="fill-primary text-[12px] font-bold font-data">
-              {formattedWeight}
-            </text>
-          </g>
-
-          {/* Ambient Scan Sweep */}
-          <motion.rect
-            x="40"
-            width="220"
-            height="3"
-            rx="1.5"
-            className="text-primary"
-            fill="url(#vitalisScanLine)"
-            initial={{ y: 34, opacity: 0.2 }}
-            animate={{ y: [34, 392, 34], opacity: [0.15, 0.75, 0.15] }}
-            transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
-          />
-        </svg>
-      </div>
-
-      {/* Region Selector Pills (Accessible across Touch & Desktop) */}
-      <div className="relative z-10 flex flex-wrap justify-center gap-1.5 mt-2">
-        {(Object.keys(REGION_LABELS) as BodyRegionId[]).map((id) => {
-          const active = selectedRegion === id;
+      {/* Floating Segmented Zone Pill Bar beneath the figure */}
+      <div
+        className="relative z-10 grid grid-cols-6 gap-1 rounded-full bg-surface-container-lowest/90 dark:bg-surface-container-low/90 backdrop-blur-md shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/30 p-1 max-w-[330px] w-full mx-auto"
+        role="tablist"
+        aria-label="Anatomical zones"
+      >
+        {TAB_ITEMS.map((item) => {
+          const active = selectedRegion === item.id;
           return (
             <button
-              key={id}
+              key={item.id}
               type="button"
-              onClick={() => onSelectRegion(id)}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold capitalize transition-colors cursor-pointer ${
+              role="tab"
+              aria-selected={active}
+              onClick={() => onSelectRegion(item.id)}
+              className={`py-1.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer text-center whitespace-nowrap ${
                 active
-                  ? 'bg-primary text-on-primary shadow-sm'
-                  : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
+                  ? 'bg-primary text-on-primary shadow-xs'
+                  : 'text-on-surface-variant hover:text-on-surface'
               }`}
             >
-              {id}
+              {item.label}
             </button>
           );
         })}

@@ -3,66 +3,68 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  /* PyIntel Organic Tech Harmony Tokens */
-  --color-surface: #f5fcec;
-  --color-background: #f5fcec;
-  --color-surface-bright: #f5fcec;
-  --color-surface-dim: #d6dcce;
-  --color-surface-variant: #dee5d6;
+  /* PyIntel Organic Tech Harmony — Refined Porcelain & Botanical Sage Palette */
+  --color-surface: #f4f8f1;
+  --color-background: #f4f8f1;
+  --color-surface-bright: #f9fcf7;
+  --color-surface-dim: #dce4d7;
+  --color-surface-variant: #e2eadc;
   --color-surface-container-lowest: #ffffff;
-  --color-surface-container-low: #eff6e7;
-  --color-surface-container: #eaf0e1;
-  --color-surface-container-high: #e4eadb;
-  --color-surface-container-highest: #dee5d6;
-  --color-on-surface: #171d14;
-  --color-on-background: #171d14;
-  --color-on-surface-variant: #3f4a3d;
-  --color-inverse-surface: #2c3228;
-  --color-inverse-on-surface: #edf3e4;
-  --color-outline: #6f7a6c;
-  --color-outline-variant: #bfcab9;
+  --color-surface-container-low: #edf3e8;
+  --color-surface-container: #e6eee0;
+  --color-surface-container-high: #dfe8d8;
+  --color-surface-container-highest: #d7e2cf;
+  --color-on-surface: #141b13;
+  --color-on-background: #141b13;
+  --color-on-surface-variant: #4c594a;
+  --color-inverse-surface: #1e271d;
+  --color-inverse-on-surface: #eef5eb;
+  --color-outline: #738170;
+  --color-outline-variant: #cad5c5;
 
-  --color-primary: #005313;
-  --color-primary-container: #006e1c;
+  --color-primary: #145323;
+  --color-primary-container: #247a37;
   --color-on-primary: #ffffff;
-  --color-on-primary-container: #8fee8b;
-  --color-primary-fixed: #99f894;
-  --color-primary-fixed-dim: #7edb7b;
-  --color-on-primary-fixed: #002204;
-  --color-on-primary-fixed-variant: #005313;
-  --color-inverse-primary: #7edb7b;
-  --color-surface-tint: #006e1c;
-  --color-logo-green: #4caf50;
+  --color-on-primary-container: #d7fadb;
+  --color-primary-fixed: #bbf7c0;
+  --color-primary-fixed-dim: #86ef8e;
+  --color-on-primary-fixed: #04210b;
+  --color-on-primary-fixed-variant: #145323;
+  --color-inverse-primary: #7ee081;
+  --color-surface-tint: #1f7a34;
+  --color-logo-green: #38a84d;
 
-  --color-secondary: #2a6b2c;
+  --color-secondary: #1f7a34;
   --color-on-secondary: #ffffff;
-  --color-secondary-container: #aaf1a2;
-  --color-on-secondary-container: #2f7030;
-  --color-secondary-fixed: #adf4a5;
-  --color-secondary-fixed-dim: #92d78b;
-  --color-on-secondary-fixed: #002203;
-  --color-on-secondary-fixed-variant: #0d5216;
+  --color-secondary-container: #dcf6de;
+  --color-on-secondary-container: #114a1e;
+  --color-secondary-fixed: #c5f2c8;
+  --color-secondary-fixed-dim: #9be3a1;
+  --color-on-secondary-fixed: #04210a;
+  --color-on-secondary-fixed-variant: #165926;
 
-  --color-tertiary: #871948;
-  --color-tertiary-container: #a63360;
+  --color-tertiary: #9e2a56;
+  --color-tertiary-container: #be3e6d;
   --color-on-tertiary: #ffffff;
-  --color-on-tertiary-container: #ffccd8;
-  --color-tertiary-fixed: #ffd9e2;
-  --color-tertiary-fixed-dim: #ffb1c7;
-  --color-on-tertiary-fixed: #3f001c;
-  --color-on-tertiary-fixed-variant: #861848;
+  --color-on-tertiary-container: #ffd9e3;
+  --color-tertiary-fixed: #ffe0e8;
+  --color-tertiary-fixed-dim: #ffb2c8;
+  --color-on-tertiary-fixed: #3d001b;
+  --color-on-tertiary-fixed-variant: #851d46;
 
   --color-error: #ba1a1a;
   --color-on-error: #ffffff;
   --color-error-container: #ffdad6;
   --color-on-error-container: #93000a;
 
+  /* Typography */
   --font-sans: "Montserrat", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --shadow-card: 0 12px 32px -4px rgba(76, 175, 80, 0.06), 0 4px 12px -2px rgba(23, 29, 20, 0.03);
-  --shadow-card-hover: 0 16px 36px -4px rgba(76, 175, 80, 0.1), 0 6px 16px -2px rgba(23, 29, 20, 0.04);
-  --shadow-cta: 0 4px 14px rgba(0, 110, 28, 0.22);
+  /* Whisper-Soft Tactile Cushion Elevation */
+  --shadow-card: 0 10px 30px -6px rgba(20, 44, 24, 0.05), 0 2px 8px -2px rgba(20, 44, 24, 0.025);
+  --shadow-card-hover: 0 18px 38px -8px rgba(20, 68, 28, 0.09), 0 4px 12px -2px rgba(20, 44, 24, 0.035);
+  --shadow-cta: 0 6px 18px -2px rgba(20, 83, 35, 0.24);
 }
 
 :root {
@@ -72,62 +74,62 @@
 :root.dark {
   color-scheme: dark;
 
-  --color-surface: #0d140e;
-  --color-background: #0d140e;
-  --color-surface-bright: #1f2b21;
-  --color-surface-dim: #090f0a;
-  --color-surface-variant: #212e23;
-  --color-surface-container-lowest: #131c14;
-  --color-surface-container-low: #172118;
-  --color-surface-container: #19241b;
-  --color-surface-container-high: #212e23;
-  --color-surface-container-highest: #29382b;
-  --color-on-surface: #e6efe3;
-  --color-on-background: #e6efe3;
-  --color-on-surface-variant: #b4c3b0;
-  --color-inverse-surface: #e6efe3;
-  --color-inverse-on-surface: #171d14;
-  --color-outline: #7e8d7b;
-  --color-outline-variant: #2d3b2f;
+  --color-surface: #0b100c;
+  --color-background: #0b100c;
+  --color-surface-bright: #1b251d;
+  --color-surface-dim: #070b08;
+  --color-surface-variant: #1d281f;
+  --color-surface-container-lowest: #111813;
+  --color-surface-container-low: #151f17;
+  --color-surface-container: #19251c;
+  --color-surface-container-high: #202e23;
+  --color-surface-container-highest: #27372a;
+  --color-on-surface: #eaf1e8;
+  --color-on-background: #eaf1e8;
+  --color-on-surface-variant: #96a694;
+  --color-inverse-surface: #eaf1e8;
+  --color-inverse-on-surface: #141b13;
+  --color-outline: #6e7e6c;
+  --color-outline-variant: #253328;
 
-  --color-primary: #7edb7b;
-  --color-primary-container: #1a5c24;
-  --color-on-primary: #002204;
-  --color-on-primary-container: #b9f9b4;
-  --color-primary-fixed: #99f894;
-  --color-primary-fixed-dim: #7edb7b;
-  --color-on-primary-fixed: #002204;
-  --color-on-primary-fixed-variant: #005313;
-  --color-inverse-primary: #006e1c;
-  --color-surface-tint: #7edb7b;
+  --color-primary: #7ee081;
+  --color-primary-container: #1b5727;
+  --color-on-primary: #032109;
+  --color-on-primary-container: #c5f7c7;
+  --color-primary-fixed: #bbf7c0;
+  --color-primary-fixed-dim: #7ee081;
+  --color-on-primary-fixed: #032109;
+  --color-on-primary-fixed-variant: #145323;
+  --color-inverse-primary: #1f7a34;
+  --color-surface-tint: #7ee081;
   --color-logo-green: #4caf50;
 
-  --color-secondary: #68cb6f;
-  --color-on-secondary: #042407;
-  --color-secondary-container: #19381e;
-  --color-on-secondary-container: #a8efa2;
-  --color-secondary-fixed: #adf4a5;
-  --color-secondary-fixed-dim: #92d78b;
-  --color-on-secondary-fixed: #002203;
-  --color-on-secondary-fixed-variant: #0d5216;
+  --color-secondary: #6ad373;
+  --color-on-secondary: #032108;
+  --color-secondary-container: #19381f;
+  --color-on-secondary-container: #b5f2ba;
+  --color-secondary-fixed: #c5f2c8;
+  --color-secondary-fixed-dim: #9be3a1;
+  --color-on-secondary-fixed: #04210a;
+  --color-on-secondary-fixed-variant: #165926;
 
-  --color-tertiary: #f493b7;
-  --color-tertiary-container: #6e1c40;
-  --color-on-tertiary: #3f001c;
-  --color-on-tertiary-container: #ffd9e2;
-  --color-tertiary-fixed: #ffd9e2;
-  --color-tertiary-fixed-dim: #ffb1c7;
-  --color-on-tertiary-fixed: #3f001c;
-  --color-on-tertiary-fixed-variant: #861848;
+  --color-tertiary: #f594b7;
+  --color-tertiary-container: #691d3d;
+  --color-on-tertiary: #3d001b;
+  --color-on-tertiary-container: #ffd9e3;
+  --color-tertiary-fixed: #ffe0e8;
+  --color-tertiary-fixed-dim: #ffb2c8;
+  --color-on-tertiary-fixed: #3d001b;
+  --color-on-tertiary-fixed-variant: #851d46;
 
   --color-error: #ffb4ab;
   --color-on-error: #690005;
   --color-error-container: #641416;
   --color-on-error-container: #ffdad6;
 
-  --shadow-card: 0 12px 32px -4px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(126, 219, 123, 0.08);
-  --shadow-card-hover: 0 16px 36px -4px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(126, 219, 123, 0.16);
-  --shadow-cta: 0 4px 16px rgba(76, 175, 80, 0.25);
+  --shadow-card: 0 14px 34px -6px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(126, 224, 129, 0.07);
+  --shadow-card-hover: 0 18px 40px -6px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(126, 224, 129, 0.14);
+  --shadow-cta: 0 6px 20px -2px rgba(76, 175, 80, 0.28);
 }
 
 @layer base {
@@ -151,4 +153,109 @@
 .font-data {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.vitalis-canvas {
+  background-image:
+    radial-gradient(ellipse 65% 55% at 18% 45%, rgba(56, 168, 77, 0.075), transparent 70%),
+    radial-gradient(ellipse 55% 50% at 85% 15%, rgba(56, 168, 77, 0.045), transparent 65%);
+}
+
+:root.dark .vitalis-canvas {
+  background-image:
+    radial-gradient(ellipse 65% 55% at 18% 45%, rgba(126, 224, 129, 0.06), transparent 70%),
+    radial-gradient(ellipse 55% 50% at 85% 15%, rgba(126, 224, 129, 0.035), transparent 65%);
+}
+
+/* Custom Range Slider in Organic Green */
+input[type="range"].vitalis-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--color-surface-container-highest);
+  outline: none;
+}
+
+input[type="range"].vitalis-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--color-secondary);
+  border: 2px solid var(--color-surface-container-lowest);
+  box-shadow: 0 2px 6px rgba(0, 83, 19, 0.25);
+  cursor: pointer;
+  transition: transform 150ms ease, background-color 150ms ease;
+}
+
+input[type="range"].vitalis-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+  background: var(--color-primary);
+}
+
+input[type="range"].vitalis-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--color-secondary);
+  border: 2px solid var(--color-surface-container-lowest);
+  box-shadow: 0 2px 6px rgba(0, 83, 19, 0.25);
+  cursor: pointer;
+}
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #141b13 !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  header,
+  aside,
+  nav,
+  [role="status"] {
+    display: none !important;
+  }
+
+  body.printing-report #root {
+    display: block !important;
+  }
+
+  body.printing-report main > :not(:has(.print-report-active)) {
+    display: none !important;
+  }
+
+  body.printing-report .print-hide-on-report {
+    display: none !important;
+  }
+
+  .vitalis-modal-overlay {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  .vitalis-modal-content {
+    max-width: none !important;
+    max-height: none !important;
+    width: 100% !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
 }

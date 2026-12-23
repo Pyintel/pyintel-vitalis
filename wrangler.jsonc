@@ -1,9 +1,18 @@
 {
+  "$schema": "node_modules/wrangler/config-schema.json",
   "name": "pyintel-vitalis",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "triggers": {
+    "crons": ["0 3 * * *"]
+  },
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/oauth/*"]
   },
   "routes": [
     {
@@ -11,9 +20,35 @@
       "custom_domain": true
     }
   ],
+  "d1_databases": [
+    {
+      "binding": "VITALIS_DB",
+      "database_name": "pyintel-vitalis-db",
+      "database_id": "81716475-fa10-4854-bbcf-c19e24ecda86",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "VITALIS_SCANS_BUCKET",
+      "bucket_name": "vitalis-scans"
+    }
+  ],
   "vars": {
     "APP_URL": "https://vitalis.pyintel.cc",
     "PYINTEL_AUTH_ISSUER": "https://auth.pyintel.cc",
-    "PYINTEL_REDIRECT_URI": "https://vitalis.pyintel.cc/oauth/callback"
+    "PYINTEL_REDIRECT_URI": "https://vitalis.pyintel.cc/oauth/callback",
+    "PYINTEL_CASDOOR_ORG": "built-in"
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.01
+    }
   }
 }

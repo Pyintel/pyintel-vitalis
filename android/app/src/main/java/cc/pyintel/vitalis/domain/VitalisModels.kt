@@ -1,0 +1,202 @@
+package cc.pyintel.vitalis.domain
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class UnitSystem { IMPERIAL, METRIC }
+
+@Serializable
+enum class ThemeMode { LIGHT, DARK, AUTO }
+
+@Serializable
+enum class ScanAngle { FRONT, SIDE, BACK }
+
+@Serializable
+enum class ScanStorageMode { LOCAL_ONLY, PRIVATE_R2, E2EE_R2 }
+
+@Serializable
+enum class ScanBgModel { PLAY_SERVICES, TFLITE }
+
+@Serializable
+enum class BodyZone { HEAD, CHEST, CORE, ARMS, LEGS }
+
+@Serializable
+enum class GoalMetric { WEIGHT, WAIST, BODY_FAT, STRENGTH, CUSTOM }
+
+@Serializable
+data class DeletedIds(
+    val measurements: List<String> = emptyList(),
+    val workouts: List<String> = emptyList(),
+    val scans: List<String> = emptyList(),
+    val goals: List<String> = emptyList(),
+    val labReports: List<String> = emptyList(),
+)
+
+@Serializable
+data class BodyMeasurement(
+    val id: String,
+    val recordedAt: String, // Local ISO date YYYY-MM-DD
+    val weightKg: Double,
+    val heightCm: Double,
+    val bmi: Double,
+    val restingHrBpm: Int? = null,
+    val waistCm: Double? = null,
+    val bodyFatPct: Double? = null,
+    val notes: String? = null,
+    val cloudStored: Boolean = false,
+    val cloudEncrypted: Boolean = false,
+    val cutoutRemoved: Boolean = false,
+    val imageMime: String? = null,
+)
+
+@Serializable
+data class RegionalBiometrics(
+    val updatedAt: String? = null,
+    // Head, Stature & Recovery
+    val neckCm: Double? = null,
+    val sleepHours: Double? = null,
+    val hrvMs: Int? = null,
+    val hydrationLiters: Double? = null,
+    // Chest & Cardiopulmonary
+    val chestCm: Double? = null,
+    val chestBreadthCm: Double? = null,
+    val shoulderCm: Double? = null,
+    val systolicBp: Int? = null,
+    val diastolicBp: Int? = null,
+    val spo2Pct: Double? = null,
+    val respirationBpm: Double? = null,
+    // Core & Metabolic
+    val hipsCm: Double? = null,
+    val bodyFatPct: Double? = null,
+    // Arms & Upper Frame
+    val bicepRightCm: Double? = null,
+    val bicepLeftCm: Double? = null,
+    val forearmCm: Double? = null,
+    val gripStrengthKg: Double? = null,
+    // Legs & Lower Kinetic Chain
+    val thighCm: Double? = null,
+    val calfCm: Double? = null,
+    val dailySteps: Int? = null,
+)
+
+@Serializable
+data class WorkoutSetEntry(
+    val id: String,
+    val recordedAt: String,
+    val exercise: String,
+    val zone: BodyZone,
+    val weightKg: Double,
+    val reps: Int,
+    val sets: Int,
+    val rpe: Double? = null,
+    val notes: String? = null,
+)
+
+@Serializable
+data class BodyScanRecord(
+    val id: String,
+    val recordedAt: String,
+    val angle: ScanAngle,
+    val imageFileName: String, // Stored privately in filesDir/vitalis_scans/
+    val weightKg: Double? = null,
+    val waistCm: Double? = null,
+    val chestCm: Double? = null,
+    val hipsCm: Double? = null,
+    val bodyFatPct: Double? = null,
+    val notes: String? = null,
+    val cloudStored: Boolean = false,
+    val cloudEncrypted: Boolean = false,
+    val cutoutRemoved: Boolean = false,
+    val imageMime: String? = null,
+)
+
+@Serializable
+data class GoalMilestone(
+    val id: String,
+    val title: String,
+    val metric: GoalMetric,
+    val startValue: Double? = null,
+    val currentValue: Double? = null,
+    val targetValue: Double,
+    val unit: String,
+    val targetDate: String? = null,
+    val notes: String? = null,
+)
+
+@Serializable
+data class ScanCalibration(
+    val chestFactor: Double? = null,
+    val waistFactor: Double? = null,
+    val hipFactor: Double? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class HabitDayLog(
+    val date: String,
+    val weighedIn: Boolean = false,
+    val trained: Boolean = false,
+    val scanned: Boolean = false,
+    val hydrated: Boolean = false,
+    val stepsHit: Boolean = false,
+)
+
+@Serializable
+data class LabMarkerResult(
+    val id: String,
+    val name: String,
+    val canonicalKey: String,
+    val category: String = "other",
+    val value: Double? = null,
+    val valueText: String? = null,
+    val qualifier: String? = null,
+    val unit: String = "",
+    val refLow: Double? = null,
+    val refHigh: Double? = null,
+    val refText: String? = null,
+    val flag: String = "unknown",
+    val loincCode: String? = null,
+    val panelName: String = "",
+    val collectedAt: String = "",
+    val notes: String? = null,
+)
+
+@Serializable
+data class LabReportRecord(
+    val id: String,
+    val panelName: String,
+    val collectedAt: String,
+    val sourceFileName: String = "",
+    val provider: String? = null,
+    val labName: String? = null,
+    val specimen: String? = null,
+    val status: String? = null,
+    val dateEstimated: Boolean = false,
+    val importedAt: String = "",
+    val markers: List<LabMarkerResult> = emptyList(),
+)
+
+@Serializable
+data class VitalisProfile(
+    val unitSystem: UnitSystem = UnitSystem.IMPERIAL,
+    val themeMode: ThemeMode = ThemeMode.AUTO,
+    val heightCm: Double? = null,
+    val targetWeightKg: Double? = null,
+    val ageYears: Int? = null,
+    val biologicalSex: String? = null, // "male" or "female"
+    val activityMultiplier: Double? = null,
+    val privacyPinHash: String? = null,
+    val biometricLockEnabled: Boolean = false,
+    val measurements: List<BodyMeasurement> = emptyList(),
+    val workouts: List<WorkoutSetEntry> = emptyList(),
+    val regional: RegionalBiometrics = RegionalBiometrics(),
+    val scans: List<BodyScanRecord> = emptyList(),
+    val goals: List<GoalMilestone> = emptyList(),
+    val labReports: List<LabReportRecord> = emptyList(),
+    val calibration: ScanCalibration = ScanCalibration(),
+    val habits: List<HabitDayLog> = emptyList(),
+    val deletedIds: DeletedIds = DeletedIds(),
+    val updatedAt: String? = null,
+    val scanStorageMode: ScanStorageMode = ScanStorageMode.PRIVATE_R2,
+    val scanBgModel: ScanBgModel = ScanBgModel.PLAY_SERVICES,
+)

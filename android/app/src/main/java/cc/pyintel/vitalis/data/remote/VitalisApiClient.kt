@@ -1,0 +1,1162 @@
+package cc.pyintel.vitalis.data.remote
+
+import cc.pyintel.vitalis.BuildConfig
+import cc.pyintel.vitalis.domain.BodyMeasurement
+import cc.pyintel.vitalis.domain.BodyScanRecord
+import cc.pyintel.vitalis.domain.BodyZone
+import cc.pyintel.vitalis.domain.DeletedIds
+import cc.pyintel.vitalis.domain.GoalMetric
+import cc.pyintel.vitalis.domain.GoalMilestone
+import cc.pyintel.vitalis.domain.HabitDayLog
+import cc.pyintel.vitalis.domain.LabMarkerResult
+import cc.pyintel.vitalis.domain.LabReportRecord
+import cc.pyintel.vitalis.domain.RegionalBiometrics
+import cc.pyintel.vitalis.domain.ScanAngle
+import cc.pyintel.vitalis.domain.ScanBgModel
+import cc.pyintel.vitalis.domain.ScanCalibration
+import cc.pyintel.vitalis.domain.ScanStorageMode
+import cc.pyintel.vitalis.domain.UnitSystem
+import cc.pyintel.vitalis.domain.VitalisProfile
+import cc.pyintel.vitalis.domain.WorkoutSetEntry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+
+data class RemoteAuthUser(
+    val sub: String,
+    val name: String? = null,
+    val email: String? = null,
+    val authMethod: String? = null,
+)
+
+data class AuthMeResponse(
+    val authenticated: Boolean,
+    val user: RemoteAuthUser? = null,
+    val issuer: String? = null,
+    val oidcConfigured: Boolean = false,
+)
+
+data class AuthResult(
+    val ok: Boolean,
+    val sessionToken: String? = null,
+    val user: RemoteAuthUser? = null,
+    val error: String? = null,
+)
+
+data class CloudProfileResponse(
+    val exists: Boolean,
+    val profile: VitalisProfile? = null,
+    val updatedAt: String? = null,
+    val version: Int? = null,
+)
+
+data class CloudScanStatus(
+    val ok: Boolean,
+    val enabled: Boolean,
+    val provider: String = "cloudflare_r2",
+    val modes: List<String> = emptyList(),
+)
+
+data class CloudScanImageResult(
+    val bytes: ByteArray,
+    val contentType: String,
+    val encrypted: Boolean,
+    val origMime: String? = null,
+    val cutout: Boolean = false,
+)
+
+sealed interface PushProfileResult {
+    data class Success(
+        val updatedAt: String? = null,
+        val version: Int? = null,
+    ) : PushProfileResult
+
+    data class Conflict(
+        val updatedAt: String? = null,
+        val version: Int? = null,
+        val profile: VitalisProfile? = null,
+        val message: String = "Profile version conflict",
+    ) : PushProfileResult
+}
+
+class ApiHttpException(val statusCode: Int, message: String) : Exception(message)
+
+object VitalisApiClient {
+    const val DEFAULT_CLOUD_API_URL = "https://vitalis.pyintel.cc"
+
+    private const val CONNECT_TIMEOUT_MS = 12_000
+    private const val READ_TIMEOUT_MS = 15_000
+    private const val SCAN_READ_TIMEOUT_MS = 20_000
+    private const val MAX_SCAN_IMAGE_BYTES = 2 * 1024 * 1024
+    private const val PRIMARY_HOST = "vitalis.pyintel.cc"
+    private val SCAN_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,80}$")
+    private val ALLOWED_SCAN_MIMES = setOf("image/webp", "image/png", "image/jpeg")
+
+    private val DEBUG_LOCAL_HOSTS = setOf("localhost", "127.0.0.1", "10.0.2.2")
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    /**
+     * Validates a candidate server URL against transport & host security policy:
+     * - Release builds (`allowDebugHosts = false`) require `https://` and host matching
+     *   `vitalis.pyintel.cc` or `*.pyintel.cc`.
+     * - Debug builds (`allowDebugHosts = true`) additionally permit `http(s)://localhost`,
+     *   `127.0.0.1`, `10.0.2.2`, and custom HTTPS hosts for local testing.
+     */
+    fun validateBaseUrl(
+        raw: String?,
+        allowDebugHosts: Boolean = BuildConfig.DEBUG,
+    ): Result<String> {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return Result.success(DEFAULT_CLOUD_API_URL)
+        val cleaned = trimmed.trimEnd('/')
+        val uri = runCatching { URI(cleaned) }.getOrNull()
+            ?: return Result.failure(IllegalArgumentException("Invalid server URL."))
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+        if (host.isBlank()) {
+            return Result.failure(IllegalArgumentException("Server URL must include a valid host."))
+        }
+        val isLocalDebugHost = host in DEBUG_LOCAL_HOSTS
+        val isPyIntelHost = host == PRIMARY_HOST || host.endsWith(".pyintel.cc")
+
+        if (allowDebugHosts) {
+            val schemeAllowed = scheme == "https" || (scheme == "http" && isLocalDebugHost)
+            if (!schemeAllowed) {
+                return Result.failure(
+                    IllegalArgumentException("Server URL must use HTTPS (HTTP is allowed only for localhost/10.0.2.2 in debug builds)."),
+                )
+            }
+        } else {
+            if (scheme != "https") {
+                return Result.failure(IllegalArgumentException("Server URL must use HTTPS."))
+            }
+            if (!isPyIntelHost) {
+                return Result.failure(
+                    IllegalArgumentException("Server host must be vitalis.pyintel.cc or a *.pyintel.cc subdomain."),
+                )
+            }
+        }
+        if (uri.userInfo != null) {
+            return Result.failure(IllegalArgumentException("Server URL must not contain embedded credentials."))
+        }
+        return Result.success(cleaned)
+    }
+
+    fun isAllowedServerUrl(
+        raw: String?,
+        allowDebugHosts: Boolean = BuildConfig.DEBUG,
+    ): Boolean = validateBaseUrl(raw, allowDebugHosts).isSuccess
+
+    fun normalizeBaseUrl(
+        raw: String?,
+        allowDebugHosts: Boolean = BuildConfig.DEBUG,
+    ): String = validateBaseUrl(raw, allowDebugHosts).getOrElse { DEFAULT_CLOUD_API_URL }
+
+    fun extractHost(raw: String?): String? = runCatching {
+        URI(raw?.trim().orEmpty()).host?.lowercase()?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    suspend fun fetchAuthMe(baseUrl: String, token: String? = null): AuthMeResponse =
+        withContext(Dispatchers.IO) {
+            val base = validateBaseUrl(baseUrl).getOrThrow()
+            val response = executeRequest(
+                method = "GET",
+                url = "$base/api/auth/me",
+                token = token,
+            )
+            if (response.statusCode !in 200..299) {
+                return@withContext AuthMeResponse(authenticated = false)
+            }
+            val obj = parseObject(response.body) ?: return@withContext AuthMeResponse(authenticated = false)
+            AuthMeResponse(
+                authenticated = obj.boolean("authenticated") == true,
+                user = obj.objectOrNull("user")?.let(::parseAuthUser),
+                issuer = obj.string("issuer"),
+                oidcConfigured = obj.boolean("oidcConfigured") == true,
+            )
+        }
+
+    suspend fun loginWithCredentials(
+        baseUrl: String,
+        username: String,
+        password: String,
+        totp: String = "",
+    ): AuthResult = withContext(Dispatchers.IO) {
+        val base = validateBaseUrl(baseUrl).getOrThrow()
+        val payload = buildJsonObject {
+            put("username", username.trim())
+            put("password", password)
+            if (totp.trim().isNotEmpty()) put("totp", totp.trim())
+        }.toString()
+        val response = executeRequest(
+            method = "POST",
+            url = "$base/api/auth/login",
+            body = payload,
+        )
+        parseAuthResult(response, "HTTP ${response.statusCode} from Vitalis auth API.")
+    }
+
+    suspend fun fetchOidcAuthUrl(baseUrl: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = validateBaseUrl(baseUrl).getOrThrow()
+            val response = executeRequest(
+                method = "GET",
+                url = "$base/api/auth/url?platform=android",
+            )
+            val obj = parseObject(response.body)
+            val authUrl = obj?.string("url")
+            if (response.statusCode !in 200..299 || authUrl.isNullOrBlank()) {
+                val err = obj?.string("error") ?: "OIDC SSO is not configured yet on pyintel-vitalis."
+                throw ApiHttpException(response.statusCode, err)
+            }
+            authUrl
+        }
+    }
+
+    suspend fun createTokenSession(
+        baseUrl: String,
+        token: String,
+    ): AuthResult = withContext(Dispatchers.IO) {
+        val base = validateBaseUrl(baseUrl).getOrThrow()
+        val payload = buildJsonObject {
+            put("token", token.trim())
+        }.toString()
+        val response = executeRequest(
+            method = "POST",
+            url = "$base/api/auth/token-session",
+            body = payload,
+        )
+        parseAuthResult(response, "Could not verify token with auth.pyintel.cc.")
+    }
+
+    suspend fun exchangeOAuthCode(
+        baseUrl: String,
+        code: String,
+    ): AuthResult = withContext(Dispatchers.IO) {
+        val base = validateBaseUrl(baseUrl).getOrThrow()
+        val payload = buildJsonObject {
+            put("exchangeCode", code.trim())
+        }.toString()
+        val response = executeRequest(
+            method = "POST",
+            url = "$base/api/auth/exchange",
+            body = payload,
+        )
+        parseAuthResult(response, "OAuth exchange failed.")
+    }
+
+    suspend fun logoutSession(baseUrl: String, token: String): Unit =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val base = validateBaseUrl(baseUrl).getOrThrow()
+                executeRequest(
+                    method = "POST",
+                    url = "$base/api/auth/logout",
+                    token = token,
+                    body = "{}",
+                )
+            }
+        }
+
+    suspend fun fetchCloudProfile(baseUrl: String, token: String): CloudProfileResponse =
+        withContext(Dispatchers.IO) {
+            val base = validateBaseUrl(baseUrl).getOrThrow()
+            val response = executeRequest(
+                method = "GET",
+                url = "$base/api/profile",
+                token = token,
+            )
+            if (response.statusCode !in 200..299) {
+                val err = parseObject(response.body)?.string("error")
+                throw ApiHttpException(
+                    response.statusCode,
+                    err ?: "Cloud pull failed (HTTP ${response.statusCode})",
+                )
+            }
+            val obj = parseObject(response.body)
+                ?: throw ApiHttpException(response.statusCode, "Invalid cloud profile response")
+            val exists = obj.boolean("exists") == true
+            val profileObj = obj.objectOrNull("profile")
+            CloudProfileResponse(
+                exists = exists,
+                profile = if (exists && profileObj != null) decodeProfile(profileObj) else null,
+                updatedAt = obj.string("updatedAt"),
+                version = obj.int("version"),
+            )
+        }
+
+    suspend fun pushCloudProfile(
+        baseUrl: String,
+        token: String,
+        profile: VitalisProfile,
+        baseVersion: Int? = null,
+    ): PushProfileResult = withContext(Dispatchers.IO) {
+        val base = validateBaseUrl(baseUrl).getOrThrow()
+        val payload = encodeProfileForCloud(profile).toString()
+        val extraHeaders = if (baseVersion != null) {
+            mapOf("X-Base-Version" to baseVersion.toString())
+        } else {
+            emptyMap()
+        }
+        val response = executeRequest(
+            method = "PUT",
+            url = "$base/api/profile",
+            token = token,
+            body = payload,
+            headers = extraHeaders,
+        )
+        val obj = parseObject(response.body)
+        if (response.statusCode == 409) {
+            val remoteObj = obj?.objectOrNull("profile")
+            return@withContext PushProfileResult.Conflict(
+                updatedAt = obj?.string("updatedAt"),
+                version = obj?.int("version"),
+                profile = remoteObj?.let(::decodeProfile),
+                message = obj?.string("error") ?: "Profile version conflict",
+            )
+        }
+        if (response.statusCode !in 200..299) {
+            val err = obj?.string("error")
+            throw ApiHttpException(
+                response.statusCode,
+                err ?: "Cloud push failed (HTTP ${response.statusCode})",
+            )
+        }
+        PushProfileResult.Success(
+            updatedAt = obj?.string("updatedAt"),
+            version = obj?.int("version"),
+        )
+    }
+
+    suspend fun fetchCloudScanStatus(
+        baseUrl: String,
+        token: String? = null,
+    ): CloudScanStatus = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = validateBaseUrl(baseUrl).getOrThrow()
+            val response = executeRequest(
+                method = "GET",
+                url = "$base/api/scans/status",
+                token = token,
+            )
+            if (response.statusCode !in 200..299) {
+                return@runCatching CloudScanStatus(ok = false, enabled = false)
+            }
+            val obj = parseObject(response.body)
+                ?: return@runCatching CloudScanStatus(ok = false, enabled = false)
+            CloudScanStatus(
+                ok = obj.boolean("ok") == true,
+                enabled = obj.boolean("enabled") == true,
+                provider = obj.string("provider") ?: "cloudflare_r2",
+                modes = obj.stringList("modes"),
+            )
+        }.getOrElse {
+            CloudScanStatus(ok = false, enabled = false)
+        }
+    }
+
+    suspend fun uploadCloudScanImage(
+        baseUrl: String,
+        token: String,
+        scanId: String,
+        bytes: ByteArray,
+        contentType: String,
+        encrypted: Boolean,
+        origMime: String?,
+        cutout: Boolean,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(SCAN_ID_REGEX.matches(scanId)) { "Invalid scan ID." }
+            require(bytes.isNotEmpty() && bytes.size <= MAX_SCAN_IMAGE_BYTES) {
+                "Scan image exceeds 2 MB cloud upload limit."
+            }
+            val base = validateBaseUrl(baseUrl).getOrThrow()
+            val normalizedOrigMime = origMime?.lowercase()?.takeIf { it in ALLOWED_SCAN_MIMES }
+            val conn = (URL("$base/api/scans/$scanId/image").openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = SCAN_READ_TIMEOUT_MS
+                useCaches = false
+                instanceFollowRedirects = false
+                doOutput = true
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Content-Type", contentType)
+                setRequestProperty("X-Vitalis-E2EE", if (encrypted) "1" else "0")
+                setRequestProperty("X-Vitalis-Cutout", if (cutout) "1" else "0")
+                if (normalizedOrigMime != null) {
+                    setRequestProperty("X-Vitalis-Mime", normalizedOrigMime)
+                }
+                applyAuthHeader(token)
+            }
+            try {
+                conn.outputStream.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    val errText = conn.errorStream?.bufferedReader(Charsets.UTF_8)
+                        ?.use(BufferedReader::readText).orEmpty()
+                    val msg = parseObject(errText)?.string("error")
+                        ?: "Cloud scan upload failed (HTTP $code)"
+                    throw ApiHttpException(code, msg)
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    suspend fun fetchCloudScanImage(
+        baseUrl: String,
+        token: String,
+        scanId: String,
+    ): Result<CloudScanImageResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(SCAN_ID_REGEX.matches(scanId)) { "Invalid scan ID." }
+            val base = validateBaseUrl(baseUrl).getOrThrow()
+            val conn = (URL("$base/api/scans/$scanId/image").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = SCAN_READ_TIMEOUT_MS
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "*/*")
+                applyAuthHeader(token)
+            }
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    val errText = conn.errorStream?.bufferedReader(Charsets.UTF_8)
+                        ?.use(BufferedReader::readText).orEmpty()
+                    val msg = parseObject(errText)?.string("error")
+                        ?: "Cloud scan download failed (HTTP $code)"
+                    throw ApiHttpException(code, msg)
+                }
+                val buffer = ByteArrayOutputStream()
+                conn.inputStream.use { input ->
+                    val chunk = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read == -1) break
+                        total += read
+                        if (total > MAX_SCAN_IMAGE_BYTES + 1024) {
+                            throw ApiHttpException(413, "Cloud scan image exceeded maximum allowed size.")
+                        }
+                        buffer.write(chunk, 0, read)
+                    }
+                }
+                val encrypted = conn.getHeaderField("X-Vitalis-E2EE") == "1"
+                val cutout = conn.getHeaderField("X-Vitalis-Cutout") == "1"
+                val origMime = conn.getHeaderField("X-Vitalis-Mime")
+                    ?.lowercase()?.takeIf { it in ALLOWED_SCAN_MIMES }
+                val contentType = conn.getHeaderField("Content-Type") ?: "application/octet-stream"
+                CloudScanImageResult(
+                    bytes = buffer.toByteArray(),
+                    contentType = contentType,
+                    encrypted = encrypted,
+                    origMime = origMime,
+                    cutout = cutout,
+                )
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    suspend fun deleteCloudScanImage(
+        baseUrl: String,
+        token: String,
+        scanId: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(SCAN_ID_REGEX.matches(scanId)) { "Invalid scan ID." }
+            val base = validateBaseUrl(baseUrl).getOrThrow()
+            val response = executeRequest(
+                method = "DELETE",
+                url = "$base/api/scans/$scanId/image",
+                token = token,
+            )
+            if (response.statusCode !in 200..299) {
+                val msg = parseObject(response.body)?.string("error")
+                    ?: "Cloud scan delete failed (HTTP ${response.statusCode})"
+                throw ApiHttpException(response.statusCode, msg)
+            }
+        }
+    }
+
+    /**
+     * Encodes [VitalisProfile] into the shared web JSON schema while strictly omitting
+     * all scan image bytes, local file paths, and data URLs.
+     */
+    internal fun encodeProfileForCloud(profile: VitalisProfile): JsonObject = buildJsonObject {
+        put(
+            "unitSystem",
+            when (profile.unitSystem) {
+                UnitSystem.METRIC -> "metric"
+                UnitSystem.IMPERIAL -> "imperial"
+            },
+        )
+        put("heightCm", profile.heightCm?.let(::JsonPrimitive) ?: JsonNull)
+        put("targetWeightKg", profile.targetWeightKg?.let(::JsonPrimitive) ?: JsonNull)
+        putOptionalInt("ageYears", profile.ageYears)
+        putOptionalString("biologicalSex", profile.biologicalSex)
+        putOptionalDouble("activityMultiplier", profile.activityMultiplier)
+        putOptionalString("privacyPinHash", profile.privacyPinHash)
+        putOptionalString("updatedAt", profile.updatedAt)
+        put("scanStorageMode", profile.scanStorageMode.toWireValue())
+        put("scanBgModel", profile.scanBgModel.toWireValue())
+
+        put(
+            "measurements",
+            buildJsonArray {
+                profile.measurements.forEach { m ->
+                    add(
+                        buildJsonObject {
+                            put("id", m.id)
+                            put("recordedAt", m.recordedAt)
+                            put("weightKg", m.weightKg)
+                            put("heightCm", m.heightCm)
+                            put("bmi", m.bmi)
+                            putOptionalInt("restingHrBpm", m.restingHrBpm)
+                            putOptionalDouble("waistCm", m.waistCm)
+                            putOptionalDouble("bodyFatPct", m.bodyFatPct)
+                            putOptionalString("notes", m.notes)
+                        },
+                    )
+                }
+            },
+        )
+
+        put(
+            "workouts",
+            buildJsonArray {
+                profile.workouts.forEach { w ->
+                    add(
+                        buildJsonObject {
+                            put("id", w.id)
+                            put("recordedAt", w.recordedAt)
+                            put("exercise", w.exercise)
+                            put("zone", w.zone.toWireValue())
+                            put("weightKg", w.weightKg)
+                            put("reps", w.reps)
+                            put("sets", w.sets)
+                            putOptionalDouble("rpe", w.rpe)
+                            putOptionalString("notes", w.notes)
+                        },
+                    )
+                }
+            },
+        )
+
+        put(
+            "regional",
+            buildJsonObject {
+                val r = profile.regional
+                putOptionalString("updatedAt", r.updatedAt)
+                // Head, Stature & Recovery
+                putOptionalDouble("neckCm", r.neckCm)
+                putOptionalDouble("sleepHours", r.sleepHours)
+                putOptionalInt("hrvMs", r.hrvMs)
+                putOptionalDouble("hydrationLiters", r.hydrationLiters)
+                // Chest & Cardiopulmonary
+                putOptionalDouble("chestCm", r.chestCm)
+                putOptionalDouble("chestBreadthCm", r.chestBreadthCm)
+                putOptionalDouble("shoulderCm", r.shoulderCm)
+                putOptionalInt("systolicBp", r.systolicBp)
+                putOptionalInt("diastolicBp", r.diastolicBp)
+                putOptionalDouble("spo2Pct", r.spo2Pct)
+                putOptionalDouble("respirationBpm", r.respirationBpm)
+                // Core & Metabolic
+                putOptionalDouble("hipsCm", r.hipsCm)
+                putOptionalDouble("bodyFatPct", r.bodyFatPct)
+                // Arms & Upper Frame
+                putOptionalDouble("bicepRightCm", r.bicepRightCm)
+                putOptionalDouble("bicepLeftCm", r.bicepLeftCm)
+                putOptionalDouble("forearmCm", r.forearmCm)
+                putOptionalDouble("gripStrengthKg", r.gripStrengthKg)
+                // Legs & Lower Kinetic Chain
+                putOptionalDouble("thighCm", r.thighCm)
+                putOptionalDouble("calfCm", r.calfCm)
+                putOptionalInt("dailySteps", r.dailySteps)
+            },
+        )
+
+        // Scans metadata ONLY — never include imageDataUrl, image bytes, or local paths.
+        put(
+            "scans",
+            buildJsonArray {
+                profile.scans.forEach { s ->
+                    add(
+                        buildJsonObject {
+                            put("id", s.id)
+                            put("recordedAt", s.recordedAt)
+                            put("angle", s.angle.toWireValue())
+                            putOptionalDouble("weightKg", s.weightKg)
+                            putOptionalDouble("waistCm", s.waistCm)
+                            putOptionalDouble("chestCm", s.chestCm)
+                            putOptionalDouble("hipsCm", s.hipsCm)
+                            putOptionalDouble("bodyFatPct", s.bodyFatPct)
+                            putOptionalString("notes", s.notes)
+                            if (s.cloudStored) put("cloudStored", true)
+                            if (s.cloudEncrypted) put("cloudEncrypted", true)
+                            if (s.cutoutRemoved) put("cutoutRemoved", true)
+                            putOptionalString("imageMime", s.imageMime)
+                        },
+                    )
+                }
+            },
+        )
+
+        put(
+            "goals",
+            buildJsonArray {
+                profile.goals.forEach { g ->
+                    add(
+                        buildJsonObject {
+                            put("id", g.id)
+                            put("title", g.title)
+                            put("metric", g.metric.toWireValue())
+                            putOptionalDouble("startValue", g.startValue)
+                            putOptionalDouble("currentValue", g.currentValue)
+                            put("targetValue", g.targetValue)
+                            put("unit", g.unit)
+                            putOptionalString("targetDate", g.targetDate)
+                            putOptionalString("notes", g.notes)
+                        },
+                    )
+                }
+            },
+        )
+
+        put(
+            "calibration",
+            buildJsonObject {
+                val c = profile.calibration
+                putOptionalDouble("chestFactor", c.chestFactor)
+                putOptionalDouble("waistFactor", c.waistFactor)
+                putOptionalDouble("hipFactor", c.hipFactor)
+                putOptionalString("updatedAt", c.updatedAt)
+            },
+        )
+
+        put(
+            "habits",
+            buildJsonArray {
+                profile.habits.forEach { h ->
+                    add(
+                        buildJsonObject {
+                            put("date", h.date)
+                            put("weighedIn", h.weighedIn)
+                            put("trained", h.trained)
+                            put("scanned", h.scanned)
+                            put("hydrated", h.hydrated)
+                            put("stepsHit", h.stepsHit)
+                        },
+                    )
+                }
+            },
+        )
+
+        put(
+            "labReports",
+            buildJsonArray {
+                profile.labReports.forEach { r ->
+                    add(
+                        buildJsonObject {
+                            put("id", r.id)
+                            put("panelName", r.panelName)
+                            put("collectedAt", r.collectedAt)
+                            put("sourceFileName", r.sourceFileName)
+                            putOptionalString("provider", r.provider)
+                            putOptionalString("labName", r.labName)
+                            putOptionalString("specimen", r.specimen)
+                            putOptionalString("status", r.status)
+                            if (r.dateEstimated) put("dateEstimated", true)
+                            put("importedAt", r.importedAt)
+                            put(
+                                "markers",
+                                buildJsonArray {
+                                    r.markers.forEach { m ->
+                                        add(
+                                            buildJsonObject {
+                                                put("id", m.id)
+                                                put("name", m.name)
+                                                put("canonicalKey", m.canonicalKey)
+                                                put("category", m.category)
+                                                put("value", m.value?.let(::JsonPrimitive) ?: JsonNull)
+                                                putOptionalString("valueText", m.valueText)
+                                                putOptionalString("qualifier", m.qualifier)
+                                                put("unit", m.unit)
+                                                putOptionalDouble("refLow", m.refLow)
+                                                putOptionalDouble("refHigh", m.refHigh)
+                                                putOptionalString("refText", m.refText)
+                                                put("flag", m.flag)
+                                                putOptionalString("loincCode", m.loincCode)
+                                                put("panelName", m.panelName)
+                                                put("collectedAt", m.collectedAt)
+                                                putOptionalString("notes", m.notes)
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                        },
+                    )
+                }
+            },
+        )
+
+        val d = profile.deletedIds
+        if (
+            d.measurements.isNotEmpty() ||
+            d.workouts.isNotEmpty() ||
+            d.scans.isNotEmpty() ||
+            d.goals.isNotEmpty() ||
+            d.labReports.isNotEmpty()
+        ) {
+            put(
+                "deletedIds",
+                buildJsonObject {
+                    putStringList("measurements", d.measurements)
+                    putStringList("workouts", d.workouts)
+                    putStringList("scans", d.scans)
+                    putStringList("goals", d.goals)
+                    putStringList("labReports", d.labReports)
+                },
+            )
+        }
+    }
+
+    internal fun decodeProfile(obj: JsonObject): VitalisProfile {
+        val unitSystem = when (obj.string("unitSystem")?.lowercase()) {
+            "metric" -> UnitSystem.METRIC
+            else -> UnitSystem.IMPERIAL
+        }
+
+        val measurements = obj.arrayOrNull("measurements")?.mapNotNull { el ->
+            val m = el as? JsonObject ?: return@mapNotNull null
+            val id = m.string("id") ?: return@mapNotNull null
+            val recordedAt = m.string("recordedAt") ?: return@mapNotNull null
+            val weightKg = m.double("weightKg") ?: return@mapNotNull null
+            val heightCm = m.double("heightCm") ?: return@mapNotNull null
+            val bmi = m.double("bmi") ?: return@mapNotNull null
+            BodyMeasurement(
+                id = id,
+                recordedAt = recordedAt,
+                weightKg = weightKg,
+                heightCm = heightCm,
+                bmi = bmi,
+                restingHrBpm = m.int("restingHrBpm"),
+                waistCm = m.double("waistCm"),
+                bodyFatPct = m.double("bodyFatPct"),
+                notes = m.string("notes"),
+            )
+        }?.sortedBy { it.recordedAt }.orEmpty()
+
+        val workouts = obj.arrayOrNull("workouts")?.mapNotNull { el ->
+            val w = el as? JsonObject ?: return@mapNotNull null
+            val id = w.string("id") ?: return@mapNotNull null
+            val recordedAt = w.string("recordedAt") ?: return@mapNotNull null
+            val exercise = w.string("exercise") ?: return@mapNotNull null
+            WorkoutSetEntry(
+                id = id,
+                recordedAt = recordedAt,
+                exercise = exercise,
+                zone = parseBodyZone(w.string("zone")),
+                weightKg = w.double("weightKg") ?: 0.0,
+                reps = w.int("reps") ?: 1,
+                sets = w.int("sets") ?: 1,
+                rpe = w.double("rpe"),
+                notes = w.string("notes"),
+            )
+        }?.sortedBy { it.recordedAt }.orEmpty()
+
+        val regionalObj = obj.objectOrNull("regional")
+        val regional = if (regionalObj != null) {
+            RegionalBiometrics(
+                updatedAt = regionalObj.string("updatedAt"),
+                neckCm = regionalObj.double("neckCm"),
+                sleepHours = regionalObj.double("sleepHours"),
+                hrvMs = regionalObj.int("hrvMs"),
+                hydrationLiters = regionalObj.double("hydrationLiters"),
+                chestCm = regionalObj.double("chestCm"),
+                chestBreadthCm = regionalObj.double("chestBreadthCm"),
+                shoulderCm = regionalObj.double("shoulderCm"),
+                systolicBp = regionalObj.int("systolicBp"),
+                diastolicBp = regionalObj.int("diastolicBp"),
+                spo2Pct = regionalObj.double("spo2Pct"),
+                respirationBpm = regionalObj.double("respirationBpm"),
+                hipsCm = regionalObj.double("hipsCm"),
+                bodyFatPct = regionalObj.double("bodyFatPct"),
+                bicepRightCm = regionalObj.double("bicepRightCm"),
+                bicepLeftCm = regionalObj.double("bicepLeftCm"),
+                forearmCm = regionalObj.double("forearmCm"),
+                gripStrengthKg = regionalObj.double("gripStrengthKg"),
+                thighCm = regionalObj.double("thighCm"),
+                calfCm = regionalObj.double("calfCm"),
+                dailySteps = regionalObj.int("dailySteps"),
+            )
+        } else {
+            RegionalBiometrics()
+        }
+
+        val scans = obj.arrayOrNull("scans")?.mapNotNull { el ->
+            val s = el as? JsonObject ?: return@mapNotNull null
+            val id = s.string("id") ?: return@mapNotNull null
+            val recordedAt = s.string("recordedAt") ?: return@mapNotNull null
+            BodyScanRecord(
+                id = id,
+                recordedAt = recordedAt,
+                angle = parseScanAngle(s.string("angle")),
+                imageFileName = "",
+                weightKg = s.double("weightKg"),
+                waistCm = s.double("waistCm"),
+                chestCm = s.double("chestCm"),
+                hipsCm = s.double("hipsCm"),
+                bodyFatPct = s.double("bodyFatPct"),
+                notes = s.string("notes"),
+                cloudStored = s.boolean("cloudStored") == true,
+                cloudEncrypted = s.boolean("cloudEncrypted") == true,
+                cutoutRemoved = s.boolean("cutoutRemoved") == true,
+                imageMime = s.string("imageMime"),
+            )
+        }?.sortedBy { it.recordedAt }.orEmpty()
+
+        val goals = obj.arrayOrNull("goals")?.mapNotNull { el ->
+            val g = el as? JsonObject ?: return@mapNotNull null
+            val id = g.string("id") ?: return@mapNotNull null
+            val title = g.string("title") ?: return@mapNotNull null
+            val targetValue = g.double("targetValue") ?: return@mapNotNull null
+            val unit = g.string("unit").orEmpty()
+            GoalMilestone(
+                id = id,
+                title = title,
+                metric = parseGoalMetric(g.string("metric")),
+                startValue = g.double("startValue"),
+                currentValue = g.double("currentValue"),
+                targetValue = targetValue,
+                unit = unit,
+                targetDate = g.string("targetDate"),
+                notes = g.string("notes"),
+            )
+        }.orEmpty()
+
+        val calObj = obj.objectOrNull("calibration")
+        val calibration = if (calObj != null) {
+            ScanCalibration(
+                chestFactor = calObj.double("chestFactor"),
+                waistFactor = calObj.double("waistFactor"),
+                hipFactor = calObj.double("hipFactor"),
+                updatedAt = calObj.string("updatedAt"),
+            )
+        } else {
+            ScanCalibration()
+        }
+
+        val habits = obj.arrayOrNull("habits")?.mapNotNull { el ->
+            val h = el as? JsonObject ?: return@mapNotNull null
+            val date = h.string("date") ?: return@mapNotNull null
+            HabitDayLog(
+                date = date,
+                weighedIn = h.boolean("weighedIn") == true,
+                trained = h.boolean("trained") == true,
+                scanned = h.boolean("scanned") == true,
+                hydrated = h.boolean("hydrated") == true,
+                stepsHit = h.boolean("stepsHit") == true,
+            )
+        }.orEmpty()
+
+        val labReports = obj.arrayOrNull("labReports")?.mapNotNull { el ->
+            val r = el as? JsonObject ?: return@mapNotNull null
+            val id = r.string("id") ?: return@mapNotNull null
+            val panelName = r.string("panelName") ?: return@mapNotNull null
+            val collectedAt = r.string("collectedAt") ?: return@mapNotNull null
+            val markers = r.arrayOrNull("markers")?.mapNotNull { mel ->
+                val m = mel as? JsonObject ?: return@mapNotNull null
+                val mid = m.string("id") ?: return@mapNotNull null
+                val name = m.string("name") ?: return@mapNotNull null
+                val canonicalKey = m.string("canonicalKey") ?: return@mapNotNull null
+                LabMarkerResult(
+                    id = mid,
+                    name = name,
+                    canonicalKey = canonicalKey,
+                    category = m.string("category") ?: "other",
+                    value = m.double("value"),
+                    valueText = m.string("valueText"),
+                    qualifier = m.string("qualifier"),
+                    unit = m.string("unit").orEmpty(),
+                    refLow = m.double("refLow"),
+                    refHigh = m.double("refHigh"),
+                    refText = m.string("refText"),
+                    flag = m.string("flag") ?: "unknown",
+                    loincCode = m.string("loincCode"),
+                    panelName = m.string("panelName") ?: panelName,
+                    collectedAt = m.string("collectedAt") ?: collectedAt,
+                    notes = m.string("notes"),
+                )
+            }.orEmpty()
+            LabReportRecord(
+                id = id,
+                panelName = panelName,
+                collectedAt = collectedAt,
+                sourceFileName = r.string("sourceFileName").orEmpty(),
+                provider = r.string("provider"),
+                labName = r.string("labName"),
+                specimen = r.string("specimen"),
+                status = r.string("status"),
+                dateEstimated = r.boolean("dateEstimated") == true,
+                importedAt = r.string("importedAt").orEmpty(),
+                markers = markers,
+            )
+        }?.sortedBy { it.collectedAt }.orEmpty()
+
+        val deletedObj = obj.objectOrNull("deletedIds")
+        val deletedIds = if (deletedObj != null) {
+            DeletedIds(
+                measurements = deletedObj.stringList("measurements"),
+                workouts = deletedObj.stringList("workouts"),
+                scans = deletedObj.stringList("scans"),
+                goals = deletedObj.stringList("goals"),
+                labReports = deletedObj.stringList("labReports"),
+            )
+        } else {
+            DeletedIds()
+        }
+
+        val biologicalSex = obj.string("biologicalSex")?.lowercase()?.takeIf { it == "male" || it == "female" }
+
+        return VitalisProfile(
+            unitSystem = unitSystem,
+            heightCm = obj.double("heightCm"),
+            targetWeightKg = obj.double("targetWeightKg"),
+            ageYears = obj.int("ageYears"),
+            biologicalSex = biologicalSex,
+            activityMultiplier = obj.double("activityMultiplier"),
+            privacyPinHash = obj.string("privacyPinHash"),
+            measurements = measurements,
+            workouts = workouts,
+            regional = regional,
+            scans = scans,
+            goals = goals,
+            labReports = labReports,
+            calibration = calibration,
+            habits = habits,
+            deletedIds = deletedIds,
+            updatedAt = obj.string("updatedAt"),
+            scanStorageMode = parseScanStorageMode(obj.string("scanStorageMode")),
+            scanBgModel = parseScanBgModel(obj.string("scanBgModel")),
+        )
+    }
+
+    private data class RawResponse(val statusCode: Int, val body: String)
+
+    private fun executeRequest(
+        method: String,
+        url: String,
+        token: String? = null,
+        body: String? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): RawResponse {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            useCaches = false
+            instanceFollowRedirects = false
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "application/json")
+            if (!token.isNullOrBlank()) {
+                applyAuthHeader(token)
+            }
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            if (body != null) {
+                doOutput = true
+            }
+        }
+
+        return try {
+            if (body != null) {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(body)
+                    writer.flush()
+                }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
+            RawResponse(statusCode = code, body = text)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun parseAuthResult(response: RawResponse, fallbackError: String): AuthResult {
+        val obj = parseObject(response.body)
+        if (response.statusCode !in 200..299 || obj == null) {
+            return AuthResult(ok = false, error = obj?.string("error") ?: fallbackError)
+        }
+        val ok = obj.boolean("ok") == true
+        val sessionToken = obj.string("sessionToken")
+        val user = obj.objectOrNull("user")?.let(::parseAuthUser)
+        if (!ok || sessionToken.isNullOrBlank() || user == null) {
+            return AuthResult(ok = false, error = obj.string("error") ?: fallbackError)
+        }
+        return AuthResult(ok = true, sessionToken = sessionToken, user = user)
+    }
+
+    private fun parseAuthUser(obj: JsonObject): RemoteAuthUser? {
+        val sub = obj.string("sub")?.takeIf { it.isNotBlank() } ?: return null
+        return RemoteAuthUser(
+            sub = sub,
+            name = obj.string("name"),
+            email = obj.string("email"),
+            authMethod = obj.string("authMethod"),
+        )
+    }
+
+    private fun parseObject(raw: String): JsonObject? = runCatching {
+        if (raw.isBlank()) null else json.parseToJsonElement(raw).jsonObject
+    }.getOrNull()
+
+    private fun HttpURLConnection.applyAuthHeader(token: String) {
+        val trimmed = token.trim()
+        if (trimmed.startsWith("pyk_live_")) {
+            setRequestProperty("X-API-Key", trimmed)
+        } else {
+            setRequestProperty("Authorization", "Bearer $trimmed")
+        }
+    }
+
+    private fun parseScanStorageMode(raw: String?): ScanStorageMode = when (raw?.lowercase()) {
+        "local_only" -> ScanStorageMode.LOCAL_ONLY
+        "e2ee_r2" -> ScanStorageMode.E2EE_R2
+        else -> ScanStorageMode.PRIVATE_R2
+    }
+
+    private fun ScanStorageMode.toWireValue(): String = when (this) {
+        ScanStorageMode.LOCAL_ONLY -> "local_only"
+        ScanStorageMode.PRIVATE_R2 -> "private_r2"
+        ScanStorageMode.E2EE_R2 -> "e2ee_r2"
+    }
+
+    private fun parseScanBgModel(raw: String?): ScanBgModel = when (raw?.lowercase()) {
+        "tflite" -> ScanBgModel.TFLITE
+        else -> ScanBgModel.PLAY_SERVICES
+    }
+
+    private fun ScanBgModel.toWireValue(): String = when (this) {
+        ScanBgModel.PLAY_SERVICES -> "play_services"
+        ScanBgModel.TFLITE -> "tflite"
+    }
+
+    private fun BodyZone.toWireValue(): String = when (this) {
+        BodyZone.HEAD -> "head"
+        BodyZone.CHEST -> "chest"
+        BodyZone.CORE -> "core"
+        BodyZone.ARMS -> "arms"
+        BodyZone.LEGS -> "legs"
+    }
+
+    private fun parseBodyZone(raw: String?): BodyZone = when (raw?.lowercase()) {
+        "head" -> BodyZone.HEAD
+        "chest" -> BodyZone.CHEST
+        "core" -> BodyZone.CORE
+        "arms" -> BodyZone.ARMS
+        "legs" -> BodyZone.LEGS
+        else -> BodyZone.CORE
+    }
+
+    private fun ScanAngle.toWireValue(): String = when (this) {
+        ScanAngle.FRONT -> "front"
+        ScanAngle.SIDE -> "side"
+        ScanAngle.BACK -> "back"
+    }
+
+    private fun parseScanAngle(raw: String?): ScanAngle = when (raw?.lowercase()) {
+        "side" -> ScanAngle.SIDE
+        "back" -> ScanAngle.BACK
+        else -> ScanAngle.FRONT
+    }
+
+    private fun GoalMetric.toWireValue(): String = when (this) {
+        GoalMetric.WEIGHT -> "weight"
+        GoalMetric.WAIST -> "waist"
+        GoalMetric.BODY_FAT -> "bodyFat"
+        GoalMetric.STRENGTH -> "strength"
+        GoalMetric.CUSTOM -> "custom"
+    }
+
+    private fun parseGoalMetric(raw: String?): GoalMetric = when (raw?.lowercase()) {
+        "weight" -> GoalMetric.WEIGHT
+        "waist" -> GoalMetric.WAIST
+        "bodyfat", "body_fat" -> GoalMetric.BODY_FAT
+        "strength" -> GoalMetric.STRENGTH
+        else -> GoalMetric.CUSTOM
+    }
+
+    private fun JsonObjectBuilder.putOptionalString(key: String, value: String?) {
+        if (!value.isNullOrBlank()) put(key, value)
+    }
+
+    private fun JsonObjectBuilder.putOptionalDouble(key: String, value: Double?) {
+        if (value != null && value.isFinite()) put(key, value)
+    }
+
+    private fun JsonObjectBuilder.putOptionalInt(key: String, value: Int?) {
+        if (value != null) put(key, value)
+    }
+
+    private fun JsonObjectBuilder.putStringList(key: String, values: List<String>) {
+        if (values.isNotEmpty()) {
+            put(key, buildJsonArray { values.distinct().forEach { add(JsonPrimitive(it)) } })
+        }
+    }
+
+    private fun JsonObject.string(key: String): String? =
+        (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+
+    private fun JsonObject.double(key: String): Double? =
+        (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.doubleOrNull
+
+    private fun JsonObject.int(key: String): Int? =
+        (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.intOrNull
+
+    private fun JsonObject.boolean(key: String): Boolean? =
+        (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.booleanOrNull
+
+    private fun JsonObject.objectOrNull(key: String): JsonObject? =
+        this[key]?.takeIf { it is JsonObject }?.jsonObject
+
+    private fun JsonObject.arrayOrNull(key: String): JsonArray? =
+        this[key]?.takeIf { it is JsonArray }?.jsonArray
+
+    private fun JsonObject.stringList(key: String): List<String> =
+        arrayOrNull(key)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }.orEmpty()
+}

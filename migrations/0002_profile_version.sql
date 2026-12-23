@@ -1,0 +1,1 @@
+ALTER TABLE vitalis_profiles ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
