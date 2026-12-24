@@ -24,6 +24,7 @@ import {
 import { useHealth } from '../context/HealthContext';
 import { useTheme } from '../context/ThemeContext';
 import type { LabCategory, LabMarkerResult, LabReportRecord } from '../types/health';
+import type { ParsedClinicalSummary } from '../utils/clinicalSummaryParser';
 import {
   buildBiomarkerSeries,
   computeLabGauge,
@@ -77,7 +78,14 @@ function formatMarkerReading(marker: LabMarkerResult): string {
 }
 
 export function LabResultsHub() {
-  const { profile, importLabReports, deleteLabReport } = useHealth();
+  const {
+    profile,
+    importLabReports,
+    deleteLabReport,
+    importMeasurements,
+    setBiometricProfile,
+    updateRegionalBiometrics,
+  } = useHealth();
   const { resolvedTheme } = useTheme();
   const palette = getChartPalette(resolvedTheme);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -87,6 +95,11 @@ export function LabResultsHub() {
   const [extractError, setExtractError] = useState<string | null>(null);
   const [pendingReports, setPendingReports] = useState<LabReportRecord[]>([]);
   const [selectedPendingIds, setSelectedPendingIds] = useState<Set<string>>(new Set());
+  const [pendingSummary, setPendingSummary] = useState<ParsedClinicalSummary | null>(null);
+  const [importProfileFields, setImportProfileFields] = useState(true);
+  const [importVitalsFields, setImportVitalsFields] = useState(true);
+  const [importBpFields, setImportBpFields] = useState(true);
+  const [summarySavedNotice, setSummarySavedNotice] = useState<string | null>(null);
 
   const [filter, setFilter] = useState<FilterTab>('all');
   const [search, setSearch] = useState('');
@@ -123,16 +136,29 @@ export function LabResultsHub() {
       return;
     }
     setExtractError(null);
+    setSummarySavedNotice(null);
     setExtracting(true);
     try {
-      const { extractLabReportFromFile } = await import('../utils/labPdfExtractor');
+      const { extractDocumentFromFile } = await import('../utils/labPdfExtractor');
       const parsed: LabReportRecord[] = [];
+      let detectedSummary: ParsedClinicalSummary | null = null;
       for (const file of list) {
-        const record = await extractLabReportFromFile(file);
-        parsed.push(record);
+        const { labReport, clinicalSummary } = await extractDocumentFromFile(file);
+        if (labReport && labReport.markers.length > 0) {
+          parsed.push(labReport);
+        }
+        if (clinicalSummary) {
+          detectedSummary = clinicalSummary;
+        }
       }
       setPendingReports(parsed);
       setSelectedPendingIds(new Set(parsed.filter((r) => r.markers.length > 0).map((r) => r.id)));
+      setPendingSummary(detectedSummary);
+      if (detectedSummary) {
+        setImportProfileFields(true);
+        setImportVitalsFields(true);
+        setImportBpFields(true);
+      }
     } catch (err) {
       setExtractError(
         err instanceof Error
@@ -146,10 +172,65 @@ export function LabResultsHub() {
 
   function handleSavePending() {
     const toSave = pendingReports.filter((r) => selectedPendingIds.has(r.id));
-    if (toSave.length === 0) return;
-    importLabReports(toSave);
+    if (toSave.length > 0) {
+      importLabReports(toSave);
+    }
+
+    const parts: string[] = [];
+    if (toSave.length > 0) parts.push(`${toSave.length} lab report(s)`);
+
+    if (pendingSummary) {
+      if (
+        importProfileFields &&
+        (pendingSummary.demographics.ageYears !== undefined ||
+          pendingSummary.demographics.biologicalSex !== undefined)
+      ) {
+        setBiometricProfile({
+          ...(pendingSummary.demographics.ageYears !== undefined
+            ? { ageYears: pendingSummary.demographics.ageYears }
+            : {}),
+          ...(pendingSummary.demographics.biologicalSex !== undefined
+            ? { biologicalSex: pendingSummary.demographics.biologicalSex }
+            : {}),
+        });
+        parts.push('demographics');
+      }
+
+      if (importVitalsFields && pendingSummary.measurements.length > 0) {
+        const existingDates = new Set(profile.measurements.map((m) => m.recordedAt.slice(0, 10)));
+        const fresh = pendingSummary.measurements.filter((m) => !existingDates.has(m.recordedAt));
+        if (fresh.length > 0) {
+          importMeasurements(fresh);
+          parts.push(`${fresh.length} check-in(s)`);
+        }
+      }
+
+      if (importBpFields && pendingSummary.bpEntries.length > 0) {
+        const existingBpDates = new Set(
+          (profile.regionalHistory ?? [])
+            .filter((e) => e.values.systolicBp !== undefined && e.values.diastolicBp !== undefined)
+            .map((e) => e.recordedAt.slice(0, 10))
+        );
+        const freshBp = pendingSummary.bpEntries.filter(
+          (e) => !existingBpDates.has(e.recordedAt)
+        );
+        for (const bp of freshBp) {
+          updateRegionalBiometrics(
+            { systolicBp: bp.systolicBp, diastolicBp: bp.diastolicBp },
+            bp.source,
+            bp.recordedAt
+          );
+        }
+        if (freshBp.length > 0) parts.push(`${freshBp.length} BP reading(s)`);
+      }
+    }
+
+    if (parts.length > 0) {
+      setSummarySavedNotice(`Imported: ${parts.join(', ')}.`);
+    }
     setPendingReports([]);
     setSelectedPendingIds(new Set());
+    setPendingSummary(null);
   }
 
   const chartData = useMemo(() => {
@@ -231,15 +312,23 @@ export function LabResultsHub() {
       </div>
 
       {/* Extraction Review Card */}
-      {pendingReports.length > 0 && (
+      {summarySavedNotice && (
+        <p className="text-xs font-semibold text-primary bg-secondary-container/45 rounded-2xl px-4 py-2.5">
+          {summarySavedNotice}
+        </p>
+      )}
+
+      {(pendingReports.length > 0 || pendingSummary) && (
         <section className="rounded-[28px] bg-surface-container-lowest p-5 sm:p-6 shadow-[var(--shadow-card)] border border-primary/25 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-on-surface">
-                Review Extracted Reports ({pendingReports.length})
+                {pendingSummary
+                  ? 'Review Extracted Clinical Summary'
+                  : `Review Extracted Reports (${pendingReports.length})`}
               </h3>
               <p className="text-xs text-on-surface-variant">
-                Verify parsed biomarkers before saving. Re-uploading the same panel &amp; date updates it cleanly.
+                Verify parsed data before saving. Already-logged dates are skipped automatically.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -248,6 +337,7 @@ export function LabResultsHub() {
                 onClick={() => {
                   setPendingReports([]);
                   setSelectedPendingIds(new Set());
+                  setPendingSummary(null);
                 }}
                 className="px-3.5 py-2 rounded-full bg-surface-container-low text-xs font-semibold text-on-surface-variant hover:text-on-surface cursor-pointer"
               >
@@ -255,15 +345,102 @@ export function LabResultsHub() {
               </button>
               <button
                 type="button"
-                disabled={selectedPendingIds.size === 0}
+                disabled={
+                  selectedPendingIds.size === 0 &&
+                  !(
+                    pendingSummary &&
+                    ((importProfileFields &&
+                      (pendingSummary.demographics.ageYears !== undefined ||
+                        pendingSummary.demographics.biologicalSex !== undefined)) ||
+                      (importVitalsFields && pendingSummary.measurements.length > 0) ||
+                      (importBpFields && pendingSummary.bpEntries.length > 0))
+                  )
+                }
                 onClick={handleSavePending}
                 className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-primary hover:bg-secondary text-on-primary text-xs font-semibold shadow-[var(--shadow-cta)] cursor-pointer disabled:opacity-50"
               >
                 <Check className="w-3.5 h-3.5" />
-                <span>Save {selectedPendingIds.size} Report(s)</span>
+                <span>Import Selected</span>
               </button>
             </div>
           </div>
+
+          {pendingSummary && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {(pendingSummary.demographics.ageYears !== undefined ||
+                pendingSummary.demographics.biologicalSex !== undefined ||
+                pendingSummary.demographics.heightCm !== undefined) && (
+                <label className="rounded-2xl p-4 flex items-start gap-3 cursor-pointer border bg-secondary-container/35 border-primary/40">
+                  <input
+                    type="checkbox"
+                    checked={importProfileFields}
+                    onChange={(e) => setImportProfileFields(e.target.checked)}
+                    className="mt-0.5 accent-primary"
+                  />
+                  <div className="text-xs space-y-1">
+                    <p className="font-bold text-on-surface">Profile Demographics</p>
+                    <p className="text-on-surface-variant">
+                      {[
+                        pendingSummary.demographics.ageYears !== undefined
+                          ? `Age ${pendingSummary.demographics.ageYears}`
+                          : null,
+                        pendingSummary.demographics.biologicalSex
+                          ? `Sex: ${pendingSummary.demographics.biologicalSex}`
+                          : null,
+                        pendingSummary.demographics.heightCm !== undefined
+                          ? `Height: ${pendingSummary.demographics.heightCm} cm`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  </div>
+                </label>
+              )}
+
+              {pendingSummary.measurements.length > 0 && (
+                <label className="rounded-2xl p-4 flex items-start gap-3 cursor-pointer border bg-secondary-container/35 border-primary/40">
+                  <input
+                    type="checkbox"
+                    checked={importVitalsFields}
+                    onChange={(e) => setImportVitalsFields(e.target.checked)}
+                    className="mt-0.5 accent-primary"
+                  />
+                  <div className="text-xs space-y-1">
+                    <p className="font-bold text-on-surface">
+                      Weight &amp; HR History ({pendingSummary.measurements.length})
+                    </p>
+                    <p className="text-on-surface-variant">
+                      {pendingSummary.measurements[0].recordedAt} →{' '}
+                      {pendingSummary.measurements[pendingSummary.measurements.length - 1].recordedAt}
+                    </p>
+                  </div>
+                </label>
+              )}
+
+              {pendingSummary.bpEntries.length > 0 && (
+                <label className="rounded-2xl p-4 flex items-start gap-3 cursor-pointer border bg-secondary-container/35 border-primary/40">
+                  <input
+                    type="checkbox"
+                    checked={importBpFields}
+                    onChange={(e) => setImportBpFields(e.target.checked)}
+                    className="mt-0.5 accent-primary"
+                  />
+                  <div className="text-xs space-y-1">
+                    <p className="font-bold text-on-surface">
+                      Blood Pressure History ({pendingSummary.bpEntries.length})
+                    </p>
+                    <p className="text-on-surface-variant">
+                      Latest:{' '}
+                      {pendingSummary.bpEntries[pendingSummary.bpEntries.length - 1].systolicBp}/
+                      {pendingSummary.bpEntries[pendingSummary.bpEntries.length - 1].diastolicBp}{' '}
+                      mmHg
+                    </p>
+                  </div>
+                </label>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {pendingReports.map((r) => {

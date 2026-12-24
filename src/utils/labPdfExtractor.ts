@@ -2,6 +2,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { LabReportRecord } from '../types/health';
 import { parseLabReportText } from './labParser';
+import { parseClinicalSummaryText, type ParsedClinicalSummary } from './clinicalSummaryParser';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -75,13 +76,12 @@ function reconstructPageText(items: PositionedItem[], pageWidth: number): string
 }
 
 /**
- * Extracts text spatially from a PDF or plain-text lab report entirely client-side
- * (raw file never leaves the user's device) and parses it into a LabReportRecord.
+ * Extracts text spatially from a PDF or plain-text file entirely client-side
+ * (raw file never leaves the user's device).
  */
-export async function extractLabReportFromFile(file: File): Promise<LabReportRecord> {
+export async function extractTextFromFile(file: File): Promise<string> {
   if (file.name.toLowerCase().endsWith('.txt') || file.type === 'text/plain') {
-    const text = await file.text();
-    return parseLabReportText(text, file.name);
+    return file.text();
   }
 
   const buffer = await file.arrayBuffer();
@@ -118,5 +118,36 @@ export async function extractLabReportFromFile(file: File): Promise<LabReportRec
     await loadingTask.destroy();
   }
 
-  return parseLabReportText(pageTexts.join('\n'), file.name);
+  return pageTexts.join('\n');
+}
+
+/**
+ * Extracts text spatially from a PDF or plain-text lab report entirely client-side
+ * (raw file never leaves the user's device) and parses it into a LabReportRecord.
+ */
+export async function extractLabReportFromFile(file: File): Promise<LabReportRecord> {
+  const text = await extractTextFromFile(file);
+  return parseLabReportText(text, file.name);
+}
+
+/**
+ * Parses either a FollowMyHealth / Veradigm Clinical Summary (demographics, vitals, BP, labs)
+ * or falls back cleanly to standard lab report parsing.
+ */
+export async function extractDocumentFromFile(file: File): Promise<{
+  labReport: LabReportRecord | null;
+  clinicalSummary: ParsedClinicalSummary | null;
+}> {
+  const text = await extractTextFromFile(file);
+  const summary = parseClinicalSummaryText(text, file.name);
+  if (summary.isClinicalSummary) {
+    return {
+      labReport: summary.labReport,
+      clinicalSummary: summary,
+    };
+  }
+  return {
+    labReport: parseLabReportText(text, file.name),
+    clinicalSummary: null,
+  };
 }
