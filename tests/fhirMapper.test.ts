@@ -98,11 +98,11 @@ test('measurementsToFhirBundle omits UCUM system/code on unmapped units and roun
   );
 
   assert.equal(bundle.entry.length, 2);
-  assert.equal(bundle.entry[0].resource.valueQuantity.system, 'http://unitsofmeasure.org');
-  assert.equal(bundle.entry[0].resource.valueQuantity.code, 'mg/dL');
-  assert.equal(bundle.entry[1].resource.valueQuantity.system, undefined);
-  assert.equal(bundle.entry[1].resource.valueQuantity.code, undefined);
-  assert.equal(bundle.entry[1].resource.valueQuantity.unit, 'arbUnits');
+  assert.equal(bundle.entry[0].resource.valueQuantity?.system, 'http://unitsofmeasure.org');
+  assert.equal(bundle.entry[0].resource.valueQuantity?.code, 'mg/dL');
+  assert.equal(bundle.entry[1].resource.valueQuantity?.system, undefined);
+  assert.equal(bundle.entry[1].resource.valueQuantity?.code, undefined);
+  assert.equal(bundle.entry[1].resource.valueQuantity?.unit, 'arbUnits');
 
   const parsed = parseFhirBundleJson(JSON.stringify(bundle), null);
   assert.equal(parsed.error, undefined);
