@@ -1,10 +1,32 @@
-import type { BodyMeasurement, LabFlag, LabMarkerResult, LabReportRecord } from '../types/health.ts';
-import { calculateBmi } from './bmiMath.ts';
+import type {
+  BodyMeasurement,
+  LabFlag,
+  LabMarkerResult,
+  LabReportRecord,
+  RegionalBiometrics,
+  RegionalBiometricsEntry,
+} from '../types/health.ts';
+import { calculateBmi, parseLocalDateMs } from './bmiMath.ts';
 
 export interface FhirCoding {
   system: string;
   code: string;
   display: string;
+}
+
+export interface FhirQuantity {
+  value: number;
+  unit?: string;
+  system?: string;
+  code?: string;
+}
+
+export interface FhirObservationComponent {
+  code: {
+    coding: FhirCoding[];
+    text: string;
+  };
+  valueQuantity: FhirQuantity;
 }
 
 export interface FhirObservation {
@@ -22,12 +44,8 @@ export interface FhirObservation {
     reference: string;
   };
   effectiveDateTime: string;
-  valueQuantity: {
-    value: number;
-    unit?: string;
-    system?: string;
-    code?: string;
-  };
+  valueQuantity?: FhirQuantity;
+  component?: FhirObservationComponent[];
   interpretation?: Array<{
     coding: FhirCoding[];
   }>;
@@ -56,6 +74,24 @@ export const LOINC_OBSERVATION_CODES = {
   heartRate: { code: '8867-4', display: 'Heart rate', unit: 'beats/minute', ucum: '/min' },
   waist: { code: '8280-0', display: 'Waist circumference', unit: 'cm', ucum: 'cm' },
   bodyFat: { code: '41982-0', display: 'Body fat [Mass] Percentage', unit: '%', ucum: '%' },
+  bloodPressurePanel: {
+    code: '85354-9',
+    display: 'Blood pressure panel with all children optional',
+    unit: 'mm[Hg]',
+    ucum: 'mm[Hg]',
+  },
+  systolicBp: {
+    code: '8480-6',
+    display: 'Systolic blood pressure',
+    unit: 'mm[Hg]',
+    ucum: 'mm[Hg]',
+  },
+  diastolicBp: {
+    code: '8462-4',
+    display: 'Diastolic blood pressure',
+    unit: 'mm[Hg]',
+    ucum: 'mm[Hg]',
+  },
 } as const;
 
 const UCUM_BY_UNIT_KEY: Record<string, string> = {
@@ -184,10 +220,95 @@ function buildObservation(
   };
 }
 
+function buildBloodPressureObservation(
+  id: string,
+  subjectId: string,
+  effectiveDateTime: string,
+  systolic?: number,
+  diastolic?: number
+): FhirObservation | null {
+  const components: FhirObservationComponent[] = [];
+  if (typeof systolic === 'number' && Number.isFinite(systolic) && systolic > 0) {
+    components.push({
+      code: {
+        coding: [
+          {
+            system: 'http://loinc.org',
+            code: LOINC_OBSERVATION_CODES.systolicBp.code,
+            display: LOINC_OBSERVATION_CODES.systolicBp.display,
+          },
+        ],
+        text: LOINC_OBSERVATION_CODES.systolicBp.display,
+      },
+      valueQuantity: {
+        value: systolic,
+        unit: LOINC_OBSERVATION_CODES.systolicBp.unit,
+        system: 'http://unitsofmeasure.org',
+        code: LOINC_OBSERVATION_CODES.systolicBp.ucum,
+      },
+    });
+  }
+  if (typeof diastolic === 'number' && Number.isFinite(diastolic) && diastolic > 0) {
+    components.push({
+      code: {
+        coding: [
+          {
+            system: 'http://loinc.org',
+            code: LOINC_OBSERVATION_CODES.diastolicBp.code,
+            display: LOINC_OBSERVATION_CODES.diastolicBp.display,
+          },
+        ],
+        text: LOINC_OBSERVATION_CODES.diastolicBp.display,
+      },
+      valueQuantity: {
+        value: diastolic,
+        unit: LOINC_OBSERVATION_CODES.diastolicBp.unit,
+        system: 'http://unitsofmeasure.org',
+        code: LOINC_OBSERVATION_CODES.diastolicBp.ucum,
+      },
+    });
+  }
+  if (components.length === 0) return null;
+
+  return {
+    resourceType: 'Observation',
+    id: sanitizeFhirId(id),
+    status: 'final',
+    category: [
+      {
+        coding: [
+          {
+            system: 'http://terminology.hl7.org/CodeSystem/observation-category',
+            code: 'vital-signs',
+            display: 'Vital Signs',
+          },
+        ],
+      },
+    ],
+    code: {
+      coding: [
+        {
+          system: 'http://loinc.org',
+          code: LOINC_OBSERVATION_CODES.bloodPressurePanel.code,
+          display: LOINC_OBSERVATION_CODES.bloodPressurePanel.display,
+        },
+      ],
+      text: 'Blood pressure panel',
+    },
+    subject: {
+      reference: `Patient/${subjectId}`,
+    },
+    effectiveDateTime,
+    component: components,
+  };
+}
+
 export function measurementsToFhirBundle(
   measurements: BodyMeasurement[],
   subjectId = 'vitalis-user',
-  labReports: LabReportRecord[] = []
+  labReports: LabReportRecord[] = [],
+  regional?: RegionalBiometrics,
+  regionalHistory?: RegionalBiometricsEntry[]
 ): FhirBundle {
   const safeSubjectId = sanitizeFhirId(subjectId);
   const entries: FhirBundle['entry'] = [];
@@ -216,6 +337,42 @@ export function measurementsToFhirBundle(
     }
     if (typeof m.bodyFatPct === 'number') {
       pushObs('bodyfat', LOINC_OBSERVATION_CODES.bodyFat, m.bodyFatPct);
+    }
+  }
+
+  // Export latest blood pressure panel (from regionalHistory if present, otherwise regional)
+  const bpHistoryEntries = (regionalHistory ?? []).filter(
+    (entry) =>
+      (typeof entry.values.systolicBp === 'number' && Number.isFinite(entry.values.systolicBp) && entry.values.systolicBp > 0) ||
+      (typeof entry.values.diastolicBp === 'number' && Number.isFinite(entry.values.diastolicBp) && entry.values.diastolicBp > 0)
+  );
+  if (bpHistoryEntries.length > 0) {
+    const latestBp = [...bpHistoryEntries].sort((a, b) => {
+      const ta = parseLocalDateMs(a.recordedAt);
+      const tb = parseLocalDateMs(b.recordedAt);
+      if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
+      return b.recordedAt.localeCompare(a.recordedAt);
+    })[0];
+    const bpObs = buildBloodPressureObservation(
+      `${latestBp.id}-bp`,
+      safeSubjectId,
+      latestBp.recordedAt,
+      latestBp.values.systolicBp,
+      latestBp.values.diastolicBp
+    );
+    if (bpObs) {
+      entries.push({ fullUrl: `urn:uuid:${makeUuid()}`, resource: bpObs });
+    }
+  } else if (regional) {
+    const bpObs = buildBloodPressureObservation(
+      'regional-bp',
+      safeSubjectId,
+      regional.updatedAt || getLocalTodayIso(),
+      regional.systolicBp,
+      regional.diastolicBp
+    );
+    if (bpObs) {
+      entries.push({ fullUrl: `urn:uuid:${makeUuid()}`, resource: bpObs });
     }
   }
 

@@ -13,7 +13,9 @@ import {
   cmToFeetInches,
   estimateOneRepMaxKg,
   feetInchesToCm,
+  formatDateTimeLabel,
   getBmiSummary,
+  hasTimeComponent,
   kgToLbs,
   lbsToKg,
   parseLocalDateMs,
@@ -156,4 +158,29 @@ test('parseLocalDateMs parses YYYY-MM-DD at local midnight without UTC day shift
   assert.equal(d.getDate(), 15);
   assert.equal(d.getHours(), 0);
   assert.ok(Number.isNaN(parseLocalDateMs('not-a-date')));
+});
+
+test('parseLocalDateMs parses local date+time and full ISO timestamps accurately', () => {
+  const morningMs = parseLocalDateMs('2026-06-15T07:30');
+  const eveningMs = parseLocalDateMs('2026-06-15T19:45');
+  const morning = new Date(morningMs);
+  assert.equal(morning.getFullYear(), 2026);
+  assert.equal(morning.getMonth(), 5);
+  assert.equal(morning.getDate(), 15);
+  assert.equal(morning.getHours(), 7);
+  assert.equal(morning.getMinutes(), 30);
+  assert.ok(eveningMs > morningMs);
+
+  const isoUtcMs = parseLocalDateMs('2026-06-15T12:00:00.000Z');
+  assert.equal(isoUtcMs, Date.parse('2026-06-15T12:00:00.000Z'));
+
+  assert.equal(hasTimeComponent('2026-06-15'), false);
+  assert.equal(hasTimeComponent('2026-06-15T07:30'), true);
+  assert.equal(hasTimeComponent('2026-06-15T12:00:00.000Z'), true);
+
+  const dateOnlyLabel = formatDateTimeLabel('2026-06-15');
+  const dateTimeLabel = formatDateTimeLabel('2026-06-15T07:30');
+  assert.ok(dateOnlyLabel.includes('2026'));
+  assert.ok(dateTimeLabel.length > dateOnlyLabel.length);
+  assert.equal(formatDateTimeLabel('not-a-date'), 'not-a-date');
 });

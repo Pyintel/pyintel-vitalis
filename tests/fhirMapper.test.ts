@@ -152,3 +152,55 @@ test('parseFhirBundleJson scans all coding[] entries for http://loinc.org', () =
   assert.equal(parsed.items[0].weightKg, 75);
   assert.equal(parsed.items[0].heightCm, 180);
 });
+
+test('measurementsToFhirBundle exports blood pressure panel from regional or latest regionalHistory entry', () => {
+  // Fallback to regional when no history BP entries exist
+  const fromRegional = measurementsToFhirBundle(
+    [],
+    'vitalis-user',
+    [],
+    { systolicBp: 118, diastolicBp: 76, updatedAt: '2026-12-20T08:15' }
+  );
+  assert.equal(fromRegional.entry.length, 1);
+  const regObs = fromRegional.entry[0].resource;
+  assert.equal(regObs.code.coding[0].code, '85354-9');
+  assert.equal(regObs.effectiveDateTime, '2026-12-20T08:15');
+  assert.equal(regObs.component?.length, 2);
+  assert.equal(regObs.component?.[0].code.coding[0].code, '8480-6');
+  assert.equal(regObs.component?.[0].valueQuantity.value, 118);
+  assert.equal(regObs.component?.[0].valueQuantity.unit, 'mm[Hg]');
+  assert.equal(regObs.component?.[1].code.coding[0].code, '8462-4');
+  assert.equal(regObs.component?.[1].valueQuantity.value, 76);
+  assert.equal(regObs.component?.[1].valueQuantity.unit, 'mm[Hg]');
+
+  // Prefers latest BP entry from regionalHistory by timestamp
+  const fromHistory = measurementsToFhirBundle(
+    [],
+    'vitalis-user',
+    [],
+    { systolicBp: 118, diastolicBp: 76 },
+    [
+      {
+        id: 'rh-old',
+        recordedAt: '2026-12-19T09:00',
+        values: { systolicBp: 125, diastolicBp: 82 },
+      },
+      {
+        id: 'rh-new',
+        recordedAt: '2026-12-21T19:30',
+        values: { systolicBp: 116, diastolicBp: 74 },
+      },
+      {
+        id: 'rh-nobp',
+        recordedAt: '2026-12-22T07:00',
+        values: { sleepHours: 7.5 },
+      },
+    ]
+  );
+  assert.equal(fromHistory.entry.length, 1);
+  const histObs = fromHistory.entry[0].resource;
+  assert.equal(histObs.code.coding[0].code, '85354-9');
+  assert.equal(histObs.effectiveDateTime, '2026-12-21T19:30');
+  assert.equal(histObs.component?.[0].valueQuantity.value, 116);
+  assert.equal(histObs.component?.[1].valueQuantity.value, 74);
+});

@@ -12,7 +12,12 @@ import {
 } from 'recharts';
 import { useTheme } from '../context/ThemeContext';
 import type { BodyMeasurement, UnitSystem } from '../types/health';
-import { cmToInches, kgToLbs } from '../utils/bmiMath';
+import {
+  cmToInches,
+  formatDateTimeLabel,
+  kgToLbs,
+  parseLocalDateMs,
+} from '../utils/bmiMath';
 import { computeRollingTrend } from '../utils/scanMath';
 import { getChartPalette } from './chartTheme';
 
@@ -54,14 +59,6 @@ const METRIC_LABELS: Record<TrendMetricKey, string> = {
   hydrationLiters: 'Hydration',
   dailySteps: 'Steps',
 };
-
-function parseLocalDate(iso: string): Date {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-  if (match) {
-    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  }
-  return new Date(iso);
-}
 
 export function BmiTrendChart({
   measurements,
@@ -112,11 +109,19 @@ export function BmiTrendChart({
     );
   }
 
-  const chartData = trend.series.map((pt) => ({
-    date: parseLocalDate(pt.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-    raw: pt.raw,
-    smoothed: pt.smoothed,
-  }));
+  const chartData = trend.series.map((pt) => {
+    const ms = parseLocalDateMs(pt.date);
+    const axisDate = Number.isFinite(ms)
+      ? new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+      : pt.date;
+    const tooltipLabel = formatDateTimeLabel(pt.date);
+    return {
+      date: axisDate,
+      fullLabel: tooltipLabel,
+      raw: pt.raw,
+      smoothed: pt.smoothed,
+    };
+  });
 
   const showSmoothed = smoothWindowDays > 0 && trend.series.length >= 2;
   const strokeColor =
@@ -148,6 +153,10 @@ export function BmiTrendChart({
             tickLine={false}
           />
           <Tooltip
+            labelFormatter={(_, payload) => {
+              const first = payload?.[0]?.payload as { fullLabel?: string } | undefined;
+              return first?.fullLabel ?? '';
+            }}
             contentStyle={{
               backgroundColor: palette.tooltipBg,
               borderColor: palette.tooltipBorder,

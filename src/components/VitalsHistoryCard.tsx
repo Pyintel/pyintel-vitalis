@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Download, HeartPulse, Trash2 } from 'lucide-react';
 import { useHealth } from '../context/HealthContext';
 import type { RegionalBiometricsEntry } from '../types/health';
-import { cmToInches, kgToLbs } from '../utils/bmiMath';
+import { cmToInches, formatDateTimeLabel, kgToLbs, parseLocalDateMs } from '../utils/bmiMath';
 
 type FilterGroup = 'all' | 'bp' | 'vitals' | 'body' | 'recovery';
 
@@ -99,25 +99,18 @@ function matchesFilter(entry: RegionalBiometricsEntry, filter: FilterGroup): boo
   return Object.keys(entry.values).some((k) => set.has(k));
 }
 
-function formatDateTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-}
-
 export function VitalsHistoryCard() {
   const { profile, deleteRegionalHistoryEntry } = useHealth();
   const isImperial = profile.unitSystem === 'imperial';
   const [filter, setFilter] = useState<FilterGroup>('all');
 
   const entries = useMemo(() => {
-    const list = [...(profile.regionalHistory ?? [])].reverse();
+    const list = [...(profile.regionalHistory ?? [])].sort((a, b) => {
+      const ta = parseLocalDateMs(a.recordedAt);
+      const tb = parseLocalDateMs(b.recordedAt);
+      if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
+      return b.recordedAt.localeCompare(a.recordedAt);
+    });
     return list.filter((e) => matchesFilter(e, filter));
   }, [profile.regionalHistory, filter]);
 
@@ -203,7 +196,7 @@ export function VitalsHistoryCard() {
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                  <span className="font-semibold text-on-surface">{formatDateTime(entry.recordedAt)}</span>
+                  <span className="font-semibold text-on-surface">{formatDateTimeLabel(entry.recordedAt)}</span>
                   {entry.source && (
                     <span className="text-on-surface-variant">· {entry.source}</span>
                   )}
