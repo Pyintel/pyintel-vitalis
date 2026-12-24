@@ -20,6 +20,7 @@ import cc.pyintel.vitalis.domain.BodyZone
 import cc.pyintel.vitalis.domain.GoalMilestone
 import cc.pyintel.vitalis.domain.HabitDayLog
 import cc.pyintel.vitalis.domain.RegionalBiometrics
+import cc.pyintel.vitalis.domain.RegionalBiometricsEntry
 import cc.pyintel.vitalis.domain.ScanAngle
 import cc.pyintel.vitalis.domain.ScanBgModel
 import cc.pyintel.vitalis.domain.ScanCalibration
@@ -29,6 +30,7 @@ import cc.pyintel.vitalis.domain.UnitSystem
 import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.domain.VitalisProfile
 import cc.pyintel.vitalis.domain.WorkoutSetEntry
+import cc.pyintel.vitalis.domain.hasAnyMetric
 import cc.pyintel.vitalis.hardware.BodyBackgroundRemover
 import cc.pyintel.vitalis.hardware.HealthConnectManager
 import cc.pyintel.vitalis.hardware.ScanCrypto
@@ -426,53 +428,45 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
         session: AuthSession,
         profileToPush: VitalisProfile,
         baseVersion: Int?,
+        maxRetries: Int = 3,
     ) {
-        val firstAttempt = VitalisApiClient.pushCloudProfile(
-            baseUrl = session.serverUrl,
-            token = session.token,
-            profile = profileToPush,
-            baseVersion = baseVersion,
-        )
-        if (_authSession.value?.token != session.token) return
+        var currentProfile = profileToPush
+        var currentVersion = baseVersion
 
-        when (firstAttempt) {
-            is PushProfileResult.Success -> {
-                cloudVersion = firstAttempt.version ?: cloudVersion
-                _lastSyncedAt.value = firstAttempt.updatedAt
-                hasPendingLocalChanges = false
-                repository.saveSyncState(SyncState(cloudVersion = cloudVersion, hasPendingLocalChanges = false))
-            }
-            is PushProfileResult.Conflict -> {
-                val conflictRemote = firstAttempt.profile
-                val merged = if (conflictRemote != null) {
-                    ProfileMerger.merge(remote = conflictRemote, local = _profile.value)
-                } else {
-                    _profile.value
+        for (attempt in 0..maxRetries) {
+            val result = VitalisApiClient.pushCloudProfile(
+                baseUrl = session.serverUrl,
+                token = session.token,
+                profile = currentProfile,
+                baseVersion = currentVersion,
+            )
+            if (_authSession.value?.token != session.token) return
+
+            when (result) {
+                is PushProfileResult.Success -> {
+                    cloudVersion = result.version ?: cloudVersion
+                    _lastSyncedAt.value = result.updatedAt
+                    hasPendingLocalChanges = false
+                    repository.saveSyncState(SyncState(cloudVersion = cloudVersion, hasPendingLocalChanges = false))
+                    return
                 }
-                _profile.value = merged
-                repository.saveProfile(merged)
-                cloudVersion = firstAttempt.version
-
-                // Retry once with the fresh server version.
-                val retry = VitalisApiClient.pushCloudProfile(
-                    baseUrl = session.serverUrl,
-                    token = session.token,
-                    profile = merged,
-                    baseVersion = firstAttempt.version,
-                )
-                if (_authSession.value?.token != session.token) return
-                when (retry) {
-                    is PushProfileResult.Success -> {
-                        cloudVersion = retry.version ?: cloudVersion
-                        _lastSyncedAt.value = retry.updatedAt
-                        hasPendingLocalChanges = false
-                        repository.saveSyncState(SyncState(cloudVersion = cloudVersion, hasPendingLocalChanges = false))
+                is PushProfileResult.Conflict -> {
+                    val conflictRemote = result.profile
+                    val merged = if (conflictRemote != null) {
+                        ProfileMerger.merge(remote = conflictRemote, local = _profile.value)
+                    } else {
+                        _profile.value
                     }
-                    is PushProfileResult.Conflict -> {
-                        cloudVersion = retry.version ?: cloudVersion
+                    _profile.value = merged
+                    repository.saveProfile(merged)
+                    currentProfile = merged
+                    currentVersion = result.version
+                    cloudVersion = result.version ?: cloudVersion
+
+                    if (attempt == maxRetries) {
                         hasPendingLocalChanges = true
                         repository.saveSyncState(SyncState(cloudVersion = cloudVersion, hasPendingLocalChanges = true))
-                        throw ApiHttpException(409, retry.message)
+                        throw ApiHttpException(409, result.message)
                     }
                 }
             }
@@ -628,10 +622,28 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     current.regional
                 }
+                val entryValues = RegionalBiometrics(
+                    bodyFatPct = bodyFatPct,
+                    systolicBp = systolicBp,
+                    diastolicBp = diastolicBp,
+                )
+                val nextHistory = if (entryValues.hasAnyMetric()) {
+                    appendRegionalHistoryEntry(
+                        current = current,
+                        values = entryValues,
+                        recordedAt = recordedAt,
+                        source = "Check-In",
+                    )
+                } else {
+                    current.regionalHistory
+                }
                 current.copy(
                     heightCm = entry.heightCm,
                     regional = updatedRegional,
-                    measurements = (current.measurements + entry).sortedBy { it.recordedAt },
+                    regionalHistory = nextHistory,
+                    measurements = (current.measurements + entry).sortedBy {
+                        VitalisMath.parseEpochMillisOrNull(it.recordedAt) ?: 0L
+                    },
                 )
             },
             "Logged check-in · BMI $bmi",
@@ -685,14 +697,26 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
         systolicBp: Int,
         diastolicBp: Int,
     ) {
+        val ts = recordedAt.trim().ifEmpty { Instant.now().toString() }
         updateProfile(
             { current ->
+                val bpValues = RegionalBiometrics(
+                    systolicBp = systolicBp,
+                    diastolicBp = diastolicBp,
+                )
+                val nextHistory = appendRegionalHistoryEntry(
+                    current = current,
+                    values = bpValues,
+                    recordedAt = ts,
+                    source = "Blood Pressure",
+                )
                 current.copy(
                     regional = current.regional.copy(
                         systolicBp = systolicBp,
                         diastolicBp = diastolicBp,
-                        updatedAt = recordedAt,
+                        updatedAt = ts,
                     ),
+                    regionalHistory = nextHistory,
                 )
             },
             "Logged BP $systolicBp/$diastolicBp mmHg",
@@ -701,7 +725,7 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
             runCatching {
                 HealthConnectManager.writeVitals(
                     context = getApplication<Application>().applicationContext,
-                    recordedAt = recordedAt,
+                    recordedAt = ts,
                     systolicBp = systolicBp,
                     diastolicBp = diastolicBp,
                 )
@@ -723,10 +747,32 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun updateRegional(patch: RegionalBiometrics.() -> RegionalBiometrics, notice: String = "Saved regional stats") {
-        val today = LocalDate.now().toString()
+    fun updateRegional(
+        patch: RegionalBiometrics.() -> RegionalBiometrics,
+        notice: String = "Saved regional stats",
+        recordedAt: String? = null,
+        source: String = "Regional Log",
+    ) {
+        val ts = recordedAt?.trim()?.takeIf { it.isNotEmpty() } ?: Instant.now().toString()
         updateProfile(
-            { it.copy(regional = it.regional.patch().copy(updatedAt = today)) },
+            { current ->
+                val patched = current.regional.patch().copy(updatedAt = ts)
+                val diff = diffRegional(current.regional, patched)
+                val nextHistory = if (diff != null && diff.hasAnyMetric()) {
+                    appendRegionalHistoryEntry(
+                        current = current,
+                        values = diff,
+                        recordedAt = ts,
+                        source = source,
+                    )
+                } else {
+                    current.regionalHistory
+                }
+                current.copy(
+                    regional = patched,
+                    regionalHistory = nextHistory,
+                )
+            },
             notice,
         )
     }
@@ -736,14 +782,25 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
         waistCm: Double? = null,
         hipsCm: Double? = null,
     ) {
-        val today = LocalDate.now().toString()
+        val ts = Instant.now().toString()
         updateProfile(
             { current ->
                 val nextRegional = current.regional.copy(
                     chestCm = chestCm ?: current.regional.chestCm,
                     hipsCm = hipsCm ?: current.regional.hipsCm,
-                    updatedAt = today,
+                    updatedAt = ts,
                 )
+                val diff = RegionalBiometrics(chestCm = chestCm, hipsCm = hipsCm)
+                val nextHistory = if (diff.hasAnyMetric()) {
+                    appendRegionalHistoryEntry(
+                        current = current,
+                        values = diff,
+                        recordedAt = ts,
+                        source = "Caliper Lab",
+                    )
+                } else {
+                    current.regionalHistory
+                }
                 val nextMeasurements = if (waistCm != null && current.measurements.isNotEmpty()) {
                     val last = current.measurements.last()
                     current.measurements.dropLast(1) + last.copy(waistCm = waistCm)
@@ -752,11 +809,69 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
                 }
                 current.copy(
                     regional = nextRegional,
+                    regionalHistory = nextHistory,
                     measurements = nextMeasurements,
                 )
             },
             "Applied caliper measurements",
         )
+    }
+
+    private fun appendRegionalHistoryEntry(
+        current: VitalisProfile,
+        values: RegionalBiometrics,
+        recordedAt: String,
+        source: String?,
+    ): List<RegionalBiometricsEntry> {
+        val base = current.regionalHistory.toMutableList()
+        if (base.isEmpty() && current.regional.hasAnyMetric()) {
+            val prevTs = current.regional.updatedAt?.takeIf { it.isNotBlank() } ?: recordedAt
+            base.add(
+                RegionalBiometricsEntry(
+                    id = UUID.randomUUID().toString(),
+                    recordedAt = prevTs,
+                    source = "Snapshot",
+                    values = current.regional.copy(updatedAt = null),
+                ),
+            )
+        }
+        base.add(
+            RegionalBiometricsEntry(
+                id = UUID.randomUUID().toString(),
+                recordedAt = recordedAt,
+                source = source,
+                values = values.copy(updatedAt = null),
+            ),
+        )
+        return base.sortedWith(
+            compareBy({ VitalisMath.parseEpochMillisOrNull(it.recordedAt) ?: 0L }, { it.recordedAt }, { it.id }),
+        )
+    }
+
+    private fun diffRegional(before: RegionalBiometrics, after: RegionalBiometrics): RegionalBiometrics? {
+        val d = RegionalBiometrics(
+            neckCm = after.neckCm.takeIf { it != null && it != before.neckCm },
+            sleepHours = after.sleepHours.takeIf { it != null && it != before.sleepHours },
+            hrvMs = after.hrvMs.takeIf { it != null && it != before.hrvMs },
+            hydrationLiters = after.hydrationLiters.takeIf { it != null && it != before.hydrationLiters },
+            chestCm = after.chestCm.takeIf { it != null && it != before.chestCm },
+            chestBreadthCm = after.chestBreadthCm.takeIf { it != null && it != before.chestBreadthCm },
+            shoulderCm = after.shoulderCm.takeIf { it != null && it != before.shoulderCm },
+            systolicBp = after.systolicBp.takeIf { it != null && it != before.systolicBp },
+            diastolicBp = after.diastolicBp.takeIf { it != null && it != before.diastolicBp },
+            spo2Pct = after.spo2Pct.takeIf { it != null && it != before.spo2Pct },
+            respirationBpm = after.respirationBpm.takeIf { it != null && it != before.respirationBpm },
+            hipsCm = after.hipsCm.takeIf { it != null && it != before.hipsCm },
+            bodyFatPct = after.bodyFatPct.takeIf { it != null && it != before.bodyFatPct },
+            bicepRightCm = after.bicepRightCm.takeIf { it != null && it != before.bicepRightCm },
+            bicepLeftCm = after.bicepLeftCm.takeIf { it != null && it != before.bicepLeftCm },
+            forearmCm = after.forearmCm.takeIf { it != null && it != before.forearmCm },
+            gripStrengthKg = after.gripStrengthKg.takeIf { it != null && it != before.gripStrengthKg },
+            thighCm = after.thighCm.takeIf { it != null && it != before.thighCm },
+            calfCm = after.calfCm.takeIf { it != null && it != before.calfCm },
+            dailySteps = after.dailySteps.takeIf { it != null && it != before.dailySteps },
+        )
+        return d.takeIf { it.hasAnyMetric() }
     }
 
     fun addWorkoutSet(

@@ -37,6 +37,19 @@ function getLocalDateIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+function getLocalTimeStr(): string {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function combineLocalDateTime(dateStr: string, timeStr: string): string {
+  const d = dateStr.trim() || getLocalDateIso();
+  const t = timeStr.trim() || getLocalTimeStr();
+  return `${d}T${t}`;
+}
+
 export function LogMeasurementModal({
   open,
   initialTab = 'body',
@@ -57,6 +70,7 @@ export function LogMeasurementModal({
   const [tab, setTab] = useState<LogModalTab>(initialTab);
   const [region, setRegion] = useState<BodyRegionId>(initialRegion);
   const [date, setDate] = useState(getLocalDateIso);
+  const [time, setTime] = useState(getLocalTimeStr);
 
   // Body check-in state
   const [weightInput, setWeightInput] = useState('');
@@ -121,6 +135,7 @@ export function LogMeasurementModal({
     setZone(initialRegion);
     setError(null);
     setDate(getLocalDateIso());
+    setTime(getLocalTimeStr());
 
     if (profile.heightCm) {
       if (isImperial) {
@@ -249,7 +264,7 @@ export function LogMeasurementModal({
     const bf = parsePosNum(bodyFatCheckInInput);
 
     addMeasurement({
-      recordedAt: date,
+      recordedAt: combineLocalDateTime(date, time),
       weightKg,
       heightCm,
       restingHrBpm: hr ? Math.round(hr) : undefined,
@@ -307,7 +322,7 @@ export function LogMeasurementModal({
         hy === null ? null : Math.round((isImperial ? hy / 33.814 : hy) * 100) / 100;
     }
 
-    updateRegionalBiometrics(patch, label);
+    updateRegionalBiometrics(patch, label, combineLocalDateTime(date, time));
     onClose();
   }
 
@@ -457,18 +472,30 @@ export function LogMeasurementModal({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
-                  Weight ({wtUnit})
+                  Time
                 </label>
                 <input
-                  type="number"
-                  step="0.1"
-                  value={weightInput}
-                  onChange={(e) => setWeightInput(e.target.value)}
-                  placeholder={isImperial ? '162.5' : '73.7'}
-                  required
+                  type="time"
+                  value={time}
+                  onChange={(e) => setTime(e.target.value)}
                   className={inputClass}
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                Weight ({wtUnit})
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                value={weightInput}
+                onChange={(e) => setWeightInput(e.target.value)}
+                placeholder={isImperial ? '162.5' : '73.7'}
+                required
+                className={inputClass}
+              />
             </div>
 
             {isImperial ? (
@@ -591,6 +618,32 @@ export function LogMeasurementModal({
                   {z.label}
                 </button>
               ))}
+            </div>
+
+            {/* Date & Time */}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                  Time
+                </label>
+                <input
+                  type="time"
+                  value={time}
+                  onChange={(e) => setTime(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
             </div>
 
             {region === 'chest' && (

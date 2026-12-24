@@ -270,16 +270,58 @@ export function calculateMacroPlan(input: {
 }
 
 /**
- * Parses an ISO calendar date (YYYY-MM-DD) at local midnight to avoid UTC day-shift bugs.
- * Falls back to standard Date parsing for full ISO timestamps.
+ * Returns true when an ISO date/time string includes an explicit time component (e.g. `THH:mm`).
+ */
+export function hasTimeComponent(iso: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(iso.trim());
+}
+
+/**
+ * Parses an ISO calendar date (YYYY-MM-DD) at local midnight, or a local date+time
+ * (YYYY-MM-DDTHH:mm[:ss[.sss]]) in local time to avoid UTC day-shift bugs.
+ * Falls back to standard Date parsing for full ISO timestamps with timezone (`Z` or offset).
  */
 export function parseLocalDateMs(iso: string): number {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
-  if (match) {
-    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime();
+  const trimmed = iso.trim();
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnly) {
+    return new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3])).getTime();
   }
-  const parsed = new Date(iso);
+  const localDateTime = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(trimmed);
+  if (localDateTime) {
+    const msPart = localDateTime[7] ? Number(localDateTime[7].padEnd(3, '0')) : 0;
+    return new Date(
+      Number(localDateTime[1]),
+      Number(localDateTime[2]) - 1,
+      Number(localDateTime[3]),
+      Number(localDateTime[4]),
+      Number(localDateTime[5]),
+      localDateTime[6] ? Number(localDateTime[6]) : 0,
+      msPart
+    ).getTime();
+  }
+  const parsed = new Date(trimmed);
   return Number.isNaN(parsed.getTime()) ? NaN : parsed.getTime();
+}
+
+/**
+ * Formats a date or date+time string for display, including time only when present.
+ */
+export function formatDateTimeLabel(
+  iso: string,
+  dateOptions: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' }
+): string {
+  const ms = parseLocalDateMs(iso);
+  if (!Number.isFinite(ms)) return iso;
+  const d = new Date(ms);
+  if (hasTimeComponent(iso)) {
+    return d.toLocaleString(undefined, {
+      ...dateOptions,
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  }
+  return d.toLocaleDateString(undefined, dateOptions);
 }
 
 export function sortMeasurementsChronologically(entries: BodyMeasurement[]): BodyMeasurement[] {

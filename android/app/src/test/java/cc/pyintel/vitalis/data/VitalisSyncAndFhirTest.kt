@@ -6,15 +6,22 @@ import cc.pyintel.vitalis.domain.BodyScanRecord
 import cc.pyintel.vitalis.domain.BodyZone
 import cc.pyintel.vitalis.domain.DeletedIds
 import cc.pyintel.vitalis.domain.FhirExporter
+import cc.pyintel.vitalis.domain.FoodEntry
 import cc.pyintel.vitalis.domain.GoalMetric
 import cc.pyintel.vitalis.domain.GoalMilestone
 import cc.pyintel.vitalis.domain.HabitDayLog
 import cc.pyintel.vitalis.domain.LabMarkerResult
 import cc.pyintel.vitalis.domain.LabReportRecord
+import cc.pyintel.vitalis.domain.NutritionConfig
+import cc.pyintel.vitalis.domain.NutritionProfileState
+import cc.pyintel.vitalis.domain.NutritionTargets
 import cc.pyintel.vitalis.domain.RegionalBiometrics
+import cc.pyintel.vitalis.domain.RegionalBiometricsEntry
 import cc.pyintel.vitalis.domain.ScanAngle
+import cc.pyintel.vitalis.domain.ScanCalibration
 import cc.pyintel.vitalis.domain.ThemeMode
 import cc.pyintel.vitalis.domain.UnitSystem
+import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.domain.VitalisProfile
 import cc.pyintel.vitalis.domain.WorkoutSetEntry
 import kotlinx.serialization.json.Json
@@ -236,7 +243,7 @@ class VitalisSyncAndFhirTest {
         assertEquals(listOf("w-keep"), merged.workouts.map { it.id })
         assertEquals("scan_local.jpg", merged.scans.single().imageFileName)
         assertEquals(101.5, merged.regional.chestCm!!, 0.001) // newer local wins
-        assertEquals(98.5, merged.regional.spo2Pct!!, 0.001) // filled from older remote
+        assertNull(merged.regional.spo2Pct) // newer local timestamp is authoritative; cleared/null stays null
         assertEquals(50.0, merged.regional.gripStrengthKg!!, 0.001)
 
         val habit = merged.habits.single()
@@ -332,5 +339,181 @@ class VitalisSyncAndFhirTest {
         assertFalse(VitalisApiClient.isAllowedServerUrl("https://pyintel-vitalis.riteshrajas-arulselvan.workers.dev", allowDebugHosts = false))
         assertTrue(VitalisApiClient.isAllowedServerUrl("http://10.0.2.2:8787", allowDebugHosts = true))
         assertTrue(VitalisApiClient.isAllowedServerUrl("http://localhost:8787", allowDebugHosts = true))
+    }
+
+    @Test
+    fun regionalHistoryAndNutritionRoundTripAndMergeWithTombstones() {
+        val original = VitalisProfile(
+            updatedAt = "2026-12-23T12:00:00Z",
+            regionalHistory = listOf(
+                RegionalBiometricsEntry(
+                    id = "rh1",
+                    recordedAt = "2026-12-23T08:15:00Z",
+                    source = "Blood Pressure",
+                    values = RegionalBiometrics(systolicBp = 118, diastolicBp = 76),
+                ),
+            ),
+            nutrition = NutritionProfileState(
+                config = NutritionConfig(
+                    schemaVersion = 1,
+                    goal = "fat_loss",
+                    dietStyle = "high_protein",
+                    restrictions = listOf("peanut"),
+                    targets = NutritionTargets(
+                        calories = 2100.0,
+                        proteinG = 170.0,
+                        carbsG = 190.0,
+                        fatG = 70.0,
+                        fiberG = 32.0,
+                        waterMl = 3000.0,
+                        custom = mapOf("sodiumMg" to 2300.0),
+                    ),
+                    meals = listOf("Breakfast", "Lunch", "Dinner"),
+                    notes = "Consistent protein",
+                ),
+                entries = listOf(
+                    FoodEntry(
+                        id = "f1",
+                        date = "2026-12-23",
+                        meal = "Breakfast",
+                        name = "Oats & Whey",
+                        calories = 450.0,
+                        proteinG = 38.0,
+                        carbsG = 52.0,
+                        fatG = 9.0,
+                        fiberG = 7.0,
+                        missing = listOf("sodiumMg"),
+                        source = "manual",
+                    ),
+                ),
+                updatedAt = "2026-12-23T09:00:00Z",
+            ),
+            deletedIds = DeletedIds(
+                regionalHistory = listOf("rh-del"),
+                nutritionEntries = listOf("f-del"),
+            ),
+        )
+
+        val encoded = VitalisApiClient.encodeProfileForCloud(original)
+        val decoded = VitalisApiClient.decodeProfile(encoded)
+
+        assertEquals(1, decoded.regionalHistory.size)
+        assertEquals("rh1", decoded.regionalHistory.single().id)
+        assertEquals("Blood Pressure", decoded.regionalHistory.single().source)
+        assertEquals(118, decoded.regionalHistory.single().values.systolicBp)
+        assertNull(decoded.regionalHistory.single().values.updatedAt)
+
+        assertEquals("fat_loss", decoded.nutrition!!.config!!.goal)
+        assertEquals(2300.0, decoded.nutrition!!.config!!.targets.custom["sodiumMg"]!!, 0.001)
+        assertEquals("Oats & Whey", decoded.nutrition!!.entries.single().name)
+        assertEquals(listOf("sodiumMg"), decoded.nutrition!!.entries.single().missing)
+        assertEquals(listOf("rh-del"), decoded.deletedIds.regionalHistory)
+        assertEquals(listOf("f-del"), decoded.deletedIds.nutritionEntries)
+
+        // Merge with tombstones & newer nutrition config
+        val remote = original.copy(
+            regionalHistory = original.regionalHistory + RegionalBiometricsEntry(
+                id = "rh-del",
+                recordedAt = "2026-12-22T07:00:00Z",
+                values = RegionalBiometrics(spo2Pct = 98.0),
+            ),
+            nutrition = original.nutrition!!.copy(
+                entries = original.nutrition!!.entries + FoodEntry(
+                    id = "f-del",
+                    date = "2026-12-22",
+                    meal = "Lunch",
+                    name = "Deleted meal",
+                    calories = 500.0,
+                    proteinG = 30.0,
+                    carbsG = 40.0,
+                    fatG = 20.0,
+                ),
+            ),
+        )
+        val local = VitalisProfile(
+            updatedAt = "2026-12-24T10:00:00Z",
+            regionalHistory = listOf(
+                RegionalBiometricsEntry(
+                    id = "rh2",
+                    recordedAt = "2026-12-24T09:30",
+                    source = "Recovery",
+                    values = RegionalBiometrics(hrvMs = 68, sleepHours = 7.8),
+                ),
+            ),
+            nutrition = NutritionProfileState(
+                config = original.nutrition!!.config!!.copy(goal = "maintenance"),
+                entries = listOf(
+                    FoodEntry(
+                        id = "f2",
+                        date = "2026-12-24",
+                        meal = "Lunch",
+                        name = "Chicken Bowl",
+                        calories = 620.0,
+                        proteinG = 52.0,
+                        carbsG = 60.0,
+                        fatG = 16.0,
+                    ),
+                ),
+                updatedAt = "2026-12-24T10:00:00Z",
+            ),
+            deletedIds = DeletedIds(
+                regionalHistory = listOf("rh-del"),
+                nutritionEntries = listOf("f-del"),
+            ),
+        )
+
+        val merged = ProfileMerger.merge(remote = remote, local = local)
+        assertEquals(listOf("rh1", "rh2"), merged.regionalHistory.map { it.id })
+        assertEquals("maintenance", merged.nutrition!!.config!!.goal)
+        assertEquals(listOf("f1", "f2"), merged.nutrition!!.entries.map { it.id })
+    }
+
+    @Test
+    fun mergeCalibrationAndRegionalDoNotResurrectClearedFieldsWhenOneSideIsNewer() {
+        val remote = VitalisProfile(
+            updatedAt = "2026-12-24T12:00:00Z",
+            regional = RegionalBiometrics(updatedAt = "2026-12-24T12:00:00Z", systolicBp = 120, diastolicBp = 80),
+            calibration = ScanCalibration(updatedAt = "2026-12-24T12:00:00Z", chestFactor = 1.02),
+        )
+        val local = VitalisProfile(
+            updatedAt = "2026-12-23T12:00:00Z",
+            regional = RegionalBiometrics(
+                updatedAt = "2026-12-23T12:00:00Z",
+                systolicBp = 115,
+                diastolicBp = 75,
+                spo2Pct = 99.0,
+            ),
+            calibration = ScanCalibration(
+                updatedAt = "2026-12-23T12:00:00Z",
+                chestFactor = 1.05,
+                waistFactor = 0.98,
+            ),
+        )
+
+        val merged = ProfileMerger.merge(remote = remote, local = local)
+        assertEquals(120, merged.regional.systolicBp)
+        assertNull(merged.regional.spo2Pct)
+        assertEquals(1.02, merged.calibration.chestFactor!!, 0.001)
+        assertNull(merged.calibration.waistFactor)
+    }
+
+    @Test
+    fun vitalisMathParsesDateOnlyAndDateTimeTimestampsForTrends() {
+        val trend = VitalisMath.computeRollingTrend(
+            points = listOf(
+                "2026-12-24T18:30" to 76.4,
+                "2026-12-24T07:15" to 76.0,
+                "2026-12-23" to 76.8,
+            ),
+            windowDays = 7,
+        )
+        assertEquals(3, trend.series.size)
+        assertEquals("2026-12-23", trend.series[0].date)
+        assertEquals("2026-12-24T07:15", trend.series[1].date)
+        assertEquals("2026-12-24T18:30", trend.series[2].date)
+        assertTrue(VitalisMath.hasTimeComponent("2026-12-24T07:15"))
+        assertFalse(VitalisMath.hasTimeComponent("2026-12-23"))
+        assertEquals("2026-12-23", VitalisMath.formatDateTimeLabel("2026-12-23"))
+        assertEquals("2026-12-24 · 07:15", VitalisMath.formatDateTimeLabel("2026-12-24T07:15"))
     }
 }

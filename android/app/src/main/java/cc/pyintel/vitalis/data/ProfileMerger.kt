@@ -3,11 +3,15 @@ package cc.pyintel.vitalis.data
 import cc.pyintel.vitalis.domain.BodyMeasurement
 import cc.pyintel.vitalis.domain.BodyScanRecord
 import cc.pyintel.vitalis.domain.DeletedIds
+import cc.pyintel.vitalis.domain.FoodEntry
 import cc.pyintel.vitalis.domain.GoalMilestone
 import cc.pyintel.vitalis.domain.HabitDayLog
 import cc.pyintel.vitalis.domain.LabReportRecord
+import cc.pyintel.vitalis.domain.NutritionProfileState
 import cc.pyintel.vitalis.domain.RegionalBiometrics
+import cc.pyintel.vitalis.domain.RegionalBiometricsEntry
 import cc.pyintel.vitalis.domain.ScanCalibration
+import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.domain.VitalisProfile
 import cc.pyintel.vitalis.domain.WorkoutSetEntry
 
@@ -23,6 +27,8 @@ object ProfileMerger {
         val deletedScans = (remote.deletedIds.scans + local.deletedIds.scans).toSet()
         val deletedGoals = (remote.deletedIds.goals + local.deletedIds.goals).toSet()
         val deletedLabReports = (remote.deletedIds.labReports + local.deletedIds.labReports).toSet()
+        val deletedRegionalHistory = (remote.deletedIds.regionalHistory + local.deletedIds.regionalHistory).toSet()
+        val deletedNutritionEntries = (remote.deletedIds.nutritionEntries + local.deletedIds.nutritionEntries).toSet()
 
         val mergedDeleted = DeletedIds(
             measurements = deletedMeasurements.sorted(),
@@ -30,6 +36,8 @@ object ProfileMerger {
             scans = deletedScans.sorted(),
             goals = deletedGoals.sorted(),
             labReports = deletedLabReports.sorted(),
+            regionalHistory = deletedRegionalHistory.sorted(),
+            nutritionEntries = deletedNutritionEntries.sorted(),
         )
 
         val localIsNewer = isNewerOrEqual(local.updatedAt, remote.updatedAt)
@@ -73,6 +81,19 @@ object ProfileMerger {
 
         val mergedHabits = mergeHabits(remote.habits, local.habits)
         val mergedRegional = mergeRegional(remote.regional, local.regional)
+        val mergedRegionalHistory = mergeById(
+            remote = remote.regionalHistory,
+            local = local.regionalHistory,
+            deleted = deletedRegionalHistory,
+            idSelector = { it.id },
+            localPreferred = localIsNewer,
+        ).sortedWith(compareBy({ VitalisMath.parseEpochMillisOrNull(it.recordedAt) ?: 0L }, { it.recordedAt }, { it.id }))
+        val mergedNutrition = mergeNutrition(
+            remote = remote.nutrition,
+            local = local.nutrition,
+            deletedEntries = deletedNutritionEntries,
+            fallbackLocalNewer = localIsNewer,
+        )
         val mergedCalibration = mergeCalibration(remote.calibration, local.calibration)
 
         val preferred = if (localIsNewer) local else remote
@@ -94,6 +115,8 @@ object ProfileMerger {
             measurements = mergedMeasurements,
             workouts = mergedWorkouts,
             regional = mergedRegional,
+            regionalHistory = mergedRegionalHistory,
+            nutrition = mergedNutrition,
             scans = mergedScans,
             goals = mergedGoals,
             labReports = mergedLabReports,
@@ -215,10 +238,49 @@ object ProfileMerger {
         return map.values.sortedBy { it.date }
     }
 
+    private fun mergeNutrition(
+        remote: NutritionProfileState?,
+        local: NutritionProfileState?,
+        deletedEntries: Set<String>,
+        fallbackLocalNewer: Boolean,
+    ): NutritionProfileState? {
+        if (remote == null && local == null) return null
+        val r = remote ?: NutritionProfileState()
+        val l = local ?: NutritionProfileState()
+        val localNewer = when {
+            !l.updatedAt.isNullOrBlank() || !r.updatedAt.isNullOrBlank() ->
+                isNewerOrEqual(l.updatedAt, r.updatedAt)
+            else -> fallbackLocalNewer
+        }
+        val mergedConfig = if (localNewer) {
+            l.config ?: r.config
+        } else {
+            r.config ?: l.config
+        }
+        val mergedEntries = mergeById(
+            remote = r.entries,
+            local = l.entries,
+            deleted = deletedEntries,
+            idSelector = { it.id },
+            localPreferred = localNewer,
+        ).sortedWith(compareBy({ it.date }, { it.id }))
+        return NutritionProfileState(
+            config = mergedConfig,
+            entries = mergedEntries,
+            updatedAt = maxIso(r.updatedAt, l.updatedAt),
+        )
+    }
+
     private fun mergeRegional(
         remote: RegionalBiometrics,
         local: RegionalBiometrics,
     ): RegionalBiometrics {
+        val hasBothTimestamps = !local.updatedAt.isNullOrBlank() && !remote.updatedAt.isNullOrBlank()
+        val localStrictlyNewer = hasBothTimestamps && local.updatedAt!! > remote.updatedAt!!
+        val remoteStrictlyNewer = hasBothTimestamps && remote.updatedAt!! > local.updatedAt!!
+        if (localStrictlyNewer) return local
+        if (remoteStrictlyNewer) return remote
+
         val localNewer = isNewerOrEqual(local.updatedAt, remote.updatedAt)
         val p = if (localNewer) local else remote
         val f = if (localNewer) remote else local
@@ -251,6 +313,10 @@ object ProfileMerger {
         remote: ScanCalibration,
         local: ScanCalibration,
     ): ScanCalibration {
+        val hasBothTimestamps = !local.updatedAt.isNullOrBlank() && !remote.updatedAt.isNullOrBlank()
+        if (hasBothTimestamps && local.updatedAt!! > remote.updatedAt!!) return local
+        if (hasBothTimestamps && remote.updatedAt!! > local.updatedAt!!) return remote
+
         val localNewer = isNewerOrEqual(local.updatedAt, remote.updatedAt)
         val p = if (localNewer) local else remote
         val f = if (localNewer) remote else local

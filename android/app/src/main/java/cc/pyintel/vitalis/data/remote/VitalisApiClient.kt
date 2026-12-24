@@ -5,17 +5,23 @@ import cc.pyintel.vitalis.domain.BodyMeasurement
 import cc.pyintel.vitalis.domain.BodyScanRecord
 import cc.pyintel.vitalis.domain.BodyZone
 import cc.pyintel.vitalis.domain.DeletedIds
+import cc.pyintel.vitalis.domain.FoodEntry
 import cc.pyintel.vitalis.domain.GoalMetric
 import cc.pyintel.vitalis.domain.GoalMilestone
 import cc.pyintel.vitalis.domain.HabitDayLog
 import cc.pyintel.vitalis.domain.LabMarkerResult
 import cc.pyintel.vitalis.domain.LabReportRecord
+import cc.pyintel.vitalis.domain.NutritionConfig
+import cc.pyintel.vitalis.domain.NutritionProfileState
+import cc.pyintel.vitalis.domain.NutritionTargets
 import cc.pyintel.vitalis.domain.RegionalBiometrics
+import cc.pyintel.vitalis.domain.RegionalBiometricsEntry
 import cc.pyintel.vitalis.domain.ScanAngle
 import cc.pyintel.vitalis.domain.ScanBgModel
 import cc.pyintel.vitalis.domain.ScanCalibration
 import cc.pyintel.vitalis.domain.ScanStorageMode
 import cc.pyintel.vitalis.domain.UnitSystem
+import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.domain.VitalisProfile
 import cc.pyintel.vitalis.domain.WorkoutSetEntry
 import kotlinx.coroutines.Dispatchers
@@ -578,35 +584,101 @@ object VitalisApiClient {
         put(
             "regional",
             buildJsonObject {
-                val r = profile.regional
-                putOptionalString("updatedAt", r.updatedAt)
-                // Head, Stature & Recovery
-                putOptionalDouble("neckCm", r.neckCm)
-                putOptionalDouble("sleepHours", r.sleepHours)
-                putOptionalInt("hrvMs", r.hrvMs)
-                putOptionalDouble("hydrationLiters", r.hydrationLiters)
-                // Chest & Cardiopulmonary
-                putOptionalDouble("chestCm", r.chestCm)
-                putOptionalDouble("chestBreadthCm", r.chestBreadthCm)
-                putOptionalDouble("shoulderCm", r.shoulderCm)
-                putOptionalInt("systolicBp", r.systolicBp)
-                putOptionalInt("diastolicBp", r.diastolicBp)
-                putOptionalDouble("spo2Pct", r.spo2Pct)
-                putOptionalDouble("respirationBpm", r.respirationBpm)
-                // Core & Metabolic
-                putOptionalDouble("hipsCm", r.hipsCm)
-                putOptionalDouble("bodyFatPct", r.bodyFatPct)
-                // Arms & Upper Frame
-                putOptionalDouble("bicepRightCm", r.bicepRightCm)
-                putOptionalDouble("bicepLeftCm", r.bicepLeftCm)
-                putOptionalDouble("forearmCm", r.forearmCm)
-                putOptionalDouble("gripStrengthKg", r.gripStrengthKg)
-                // Legs & Lower Kinetic Chain
-                putOptionalDouble("thighCm", r.thighCm)
-                putOptionalDouble("calfCm", r.calfCm)
-                putOptionalInt("dailySteps", r.dailySteps)
+                putRegionalFields(profile.regional, includeUpdatedAt = true)
             },
         )
+
+        put(
+            "regionalHistory",
+            buildJsonArray {
+                profile.regionalHistory.forEach { entry ->
+                    add(
+                        buildJsonObject {
+                            put("id", entry.id)
+                            put("recordedAt", entry.recordedAt)
+                            putOptionalString("source", entry.source)
+                            put(
+                                "values",
+                                buildJsonObject {
+                                    putRegionalFields(entry.values, includeUpdatedAt = false)
+                                },
+                            )
+                        },
+                    )
+                }
+            },
+        )
+
+        profile.nutrition?.let { nut ->
+            put(
+                "nutrition",
+                buildJsonObject {
+                    val cfg = nut.config
+                    if (cfg != null) {
+                        put(
+                            "config",
+                            buildJsonObject {
+                                put("schemaVersion", cfg.schemaVersion)
+                                put("goal", cfg.goal)
+                                putOptionalString("dietStyle", cfg.dietStyle)
+                                if (cfg.restrictions.isNotEmpty()) {
+                                    putStringList("restrictions", cfg.restrictions)
+                                }
+                                put(
+                                    "targets",
+                                    buildJsonObject {
+                                        put("calories", cfg.targets.calories)
+                                        putOptionalDouble("proteinG", cfg.targets.proteinG)
+                                        putOptionalDouble("carbsG", cfg.targets.carbsG)
+                                        putOptionalDouble("fatG", cfg.targets.fatG)
+                                        putOptionalDouble("fiberG", cfg.targets.fiberG)
+                                        putOptionalDouble("waterMl", cfg.targets.waterMl)
+                                        if (cfg.targets.custom.isNotEmpty()) {
+                                            put(
+                                                "custom",
+                                                buildJsonObject {
+                                                    cfg.targets.custom.forEach { (k, v) ->
+                                                        if (v.isFinite()) put(k, v)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    },
+                                )
+                                putStringList("meals", cfg.meals)
+                                putOptionalString("notes", cfg.notes)
+                            },
+                        )
+                    } else {
+                        put("config", JsonNull)
+                    }
+                    put(
+                        "entries",
+                        buildJsonArray {
+                            nut.entries.forEach { e ->
+                                add(
+                                    buildJsonObject {
+                                        put("id", e.id)
+                                        put("date", e.date)
+                                        put("meal", e.meal)
+                                        put("name", e.name)
+                                        put("calories", e.calories)
+                                        put("proteinG", e.proteinG)
+                                        put("carbsG", e.carbsG)
+                                        put("fatG", e.fatG)
+                                        putOptionalDouble("fiberG", e.fiberG)
+                                        putOptionalString("loggedAt", e.loggedAt)
+                                        if (e.missing.isNotEmpty()) putStringList("missing", e.missing)
+                                        putOptionalString("source", e.source)
+                                    },
+                                )
+                            }
+                        },
+                    )
+                    putOptionalString("updatedAt", nut.updatedAt)
+                },
+            )
+        }
 
         // Scans metadata ONLY — never include imageDataUrl, image bytes, or local paths.
         put(
@@ -739,7 +811,9 @@ object VitalisApiClient {
             d.workouts.isNotEmpty() ||
             d.scans.isNotEmpty() ||
             d.goals.isNotEmpty() ||
-            d.labReports.isNotEmpty()
+            d.labReports.isNotEmpty() ||
+            d.regionalHistory.isNotEmpty() ||
+            d.nutritionEntries.isNotEmpty()
         ) {
             put(
                 "deletedIds",
@@ -749,6 +823,8 @@ object VitalisApiClient {
                     putStringList("scans", d.scans)
                     putStringList("goals", d.goals)
                     putStringList("labReports", d.labReports)
+                    putStringList("regionalHistory", d.regionalHistory)
+                    putStringList("nutritionEntries", d.nutritionEntries)
                 },
             )
         }
@@ -800,31 +876,82 @@ object VitalisApiClient {
 
         val regionalObj = obj.objectOrNull("regional")
         val regional = if (regionalObj != null) {
-            RegionalBiometrics(
-                updatedAt = regionalObj.string("updatedAt"),
-                neckCm = regionalObj.double("neckCm"),
-                sleepHours = regionalObj.double("sleepHours"),
-                hrvMs = regionalObj.int("hrvMs"),
-                hydrationLiters = regionalObj.double("hydrationLiters"),
-                chestCm = regionalObj.double("chestCm"),
-                chestBreadthCm = regionalObj.double("chestBreadthCm"),
-                shoulderCm = regionalObj.double("shoulderCm"),
-                systolicBp = regionalObj.int("systolicBp"),
-                diastolicBp = regionalObj.int("diastolicBp"),
-                spo2Pct = regionalObj.double("spo2Pct"),
-                respirationBpm = regionalObj.double("respirationBpm"),
-                hipsCm = regionalObj.double("hipsCm"),
-                bodyFatPct = regionalObj.double("bodyFatPct"),
-                bicepRightCm = regionalObj.double("bicepRightCm"),
-                bicepLeftCm = regionalObj.double("bicepLeftCm"),
-                forearmCm = regionalObj.double("forearmCm"),
-                gripStrengthKg = regionalObj.double("gripStrengthKg"),
-                thighCm = regionalObj.double("thighCm"),
-                calfCm = regionalObj.double("calfCm"),
-                dailySteps = regionalObj.int("dailySteps"),
-            )
+            decodeRegionalBiometrics(regionalObj, includeUpdatedAt = true)
         } else {
             RegionalBiometrics()
+        }
+
+        val regionalHistory = obj.arrayOrNull("regionalHistory")?.mapNotNull { el ->
+            val h = el as? JsonObject ?: return@mapNotNull null
+            val id = h.string("id") ?: return@mapNotNull null
+            val recordedAt = h.string("recordedAt") ?: return@mapNotNull null
+            val valuesObj = h.objectOrNull("values") ?: return@mapNotNull null
+            RegionalBiometricsEntry(
+                id = id,
+                recordedAt = recordedAt,
+                source = h.string("source"),
+                values = decodeRegionalBiometrics(valuesObj, includeUpdatedAt = false),
+            )
+        }?.sortedWith(
+            compareBy({ VitalisMath.parseEpochMillisOrNull(it.recordedAt) ?: 0L }, { it.recordedAt }, { it.id }),
+        ).orEmpty()
+
+        val nutritionObj = obj.objectOrNull("nutrition")
+        val nutrition = if (nutritionObj != null) {
+            val configObj = nutritionObj.objectOrNull("config")
+            val config = configObj?.let { c ->
+                val targetsObj = c.objectOrNull("targets") ?: return@let null
+                val calories = targetsObj.double("calories") ?: return@let null
+                val customMap = LinkedHashMap<String, Double>()
+                targetsObj.objectOrNull("custom")?.forEach { (k, v) ->
+                    val dv = (v as? JsonPrimitive)?.takeIf { it !is JsonNull }?.doubleOrNull
+                    if (dv != null && dv.isFinite()) customMap[k] = dv
+                }
+                NutritionConfig(
+                    schemaVersion = c.int("schemaVersion") ?: 1,
+                    goal = c.string("goal") ?: "maintenance",
+                    dietStyle = c.string("dietStyle"),
+                    restrictions = c.stringList("restrictions"),
+                    targets = NutritionTargets(
+                        calories = calories,
+                        proteinG = targetsObj.double("proteinG"),
+                        carbsG = targetsObj.double("carbsG"),
+                        fatG = targetsObj.double("fatG"),
+                        fiberG = targetsObj.double("fiberG"),
+                        waterMl = targetsObj.double("waterMl"),
+                        custom = customMap,
+                    ),
+                    meals = c.stringList("meals"),
+                    notes = c.string("notes"),
+                )
+            }
+            val entries = nutritionObj.arrayOrNull("entries")?.mapNotNull { el ->
+                val e = el as? JsonObject ?: return@mapNotNull null
+                val id = e.string("id") ?: return@mapNotNull null
+                val date = e.string("date") ?: return@mapNotNull null
+                val name = e.string("name") ?: return@mapNotNull null
+                FoodEntry(
+                    id = id,
+                    date = date,
+                    meal = e.string("meal") ?: "Other",
+                    name = name,
+                    calories = e.double("calories") ?: 0.0,
+                    proteinG = e.double("proteinG") ?: 0.0,
+                    carbsG = e.double("carbsG") ?: 0.0,
+                    fatG = e.double("fatG") ?: 0.0,
+                    fiberG = e.double("fiberG"),
+                    loggedAt = e.string("loggedAt"),
+                    missing = e.stringList("missing"),
+                    source = e.string("source"),
+                )
+            }.orEmpty()
+            NutritionProfileState(
+                config = config,
+                entries = entries,
+                updatedAt = nutritionObj.string("updatedAt"),
+            )
+        } else {
+            null
         }
 
         val scans = obj.arrayOrNull("scans")?.mapNotNull { el ->
@@ -945,6 +1072,8 @@ object VitalisApiClient {
                 scans = deletedObj.stringList("scans"),
                 goals = deletedObj.stringList("goals"),
                 labReports = deletedObj.stringList("labReports"),
+                regionalHistory = deletedObj.stringList("regionalHistory"),
+                nutritionEntries = deletedObj.stringList("nutritionEntries"),
             )
         } else {
             DeletedIds()
@@ -963,6 +1092,8 @@ object VitalisApiClient {
             measurements = measurements,
             workouts = workouts,
             regional = regional,
+            regionalHistory = regionalHistory,
+            nutrition = nutrition,
             scans = scans,
             goals = goals,
             labReports = labReports,
@@ -1120,6 +1251,65 @@ object VitalisApiClient {
         "strength" -> GoalMetric.STRENGTH
         else -> GoalMetric.CUSTOM
     }
+
+    private fun JsonObjectBuilder.putRegionalFields(
+        r: RegionalBiometrics,
+        includeUpdatedAt: Boolean,
+    ) {
+        if (includeUpdatedAt) putOptionalString("updatedAt", r.updatedAt)
+        // Head, Stature & Recovery
+        putOptionalDouble("neckCm", r.neckCm)
+        putOptionalDouble("sleepHours", r.sleepHours)
+        putOptionalInt("hrvMs", r.hrvMs)
+        putOptionalDouble("hydrationLiters", r.hydrationLiters)
+        // Chest & Cardiopulmonary
+        putOptionalDouble("chestCm", r.chestCm)
+        putOptionalDouble("chestBreadthCm", r.chestBreadthCm)
+        putOptionalDouble("shoulderCm", r.shoulderCm)
+        putOptionalInt("systolicBp", r.systolicBp)
+        putOptionalInt("diastolicBp", r.diastolicBp)
+        putOptionalDouble("spo2Pct", r.spo2Pct)
+        putOptionalDouble("respirationBpm", r.respirationBpm)
+        // Core & Metabolic
+        putOptionalDouble("hipsCm", r.hipsCm)
+        putOptionalDouble("bodyFatPct", r.bodyFatPct)
+        // Arms & Upper Frame
+        putOptionalDouble("bicepRightCm", r.bicepRightCm)
+        putOptionalDouble("bicepLeftCm", r.bicepLeftCm)
+        putOptionalDouble("forearmCm", r.forearmCm)
+        putOptionalDouble("gripStrengthKg", r.gripStrengthKg)
+        // Legs & Lower Kinetic Chain
+        putOptionalDouble("thighCm", r.thighCm)
+        putOptionalDouble("calfCm", r.calfCm)
+        putOptionalInt("dailySteps", r.dailySteps)
+    }
+
+    private fun decodeRegionalBiometrics(
+        regionalObj: JsonObject,
+        includeUpdatedAt: Boolean,
+    ): RegionalBiometrics = RegionalBiometrics(
+        updatedAt = if (includeUpdatedAt) regionalObj.string("updatedAt") else null,
+        neckCm = regionalObj.double("neckCm"),
+        sleepHours = regionalObj.double("sleepHours"),
+        hrvMs = regionalObj.int("hrvMs"),
+        hydrationLiters = regionalObj.double("hydrationLiters"),
+        chestCm = regionalObj.double("chestCm"),
+        chestBreadthCm = regionalObj.double("chestBreadthCm"),
+        shoulderCm = regionalObj.double("shoulderCm"),
+        systolicBp = regionalObj.int("systolicBp"),
+        diastolicBp = regionalObj.int("diastolicBp"),
+        spo2Pct = regionalObj.double("spo2Pct"),
+        respirationBpm = regionalObj.double("respirationBpm"),
+        hipsCm = regionalObj.double("hipsCm"),
+        bodyFatPct = regionalObj.double("bodyFatPct"),
+        bicepRightCm = regionalObj.double("bicepRightCm"),
+        bicepLeftCm = regionalObj.double("bicepLeftCm"),
+        forearmCm = regionalObj.double("forearmCm"),
+        gripStrengthKg = regionalObj.double("gripStrengthKg"),
+        thighCm = regionalObj.double("thighCm"),
+        calfCm = regionalObj.double("calfCm"),
+        dailySteps = regionalObj.int("dailySteps"),
+    )
 
     private fun JsonObjectBuilder.putOptionalString(key: String, value: String?) {
         if (!value.isNullOrBlank()) put(key, value)

@@ -61,13 +61,14 @@ fun LogCheckInSheet(
         notes: String?,
     ) -> Unit,
     onSaveBloodPressure: (recordedAt: String, systolicBp: Int, diastolicBp: Int) -> Unit,
-    onSaveRegional: ((RegionalBiometrics.() -> RegionalBiometrics) -> Unit)? = null,
+    onSaveRegional: ((recordedAt: String, patch: RegionalBiometrics.() -> RegionalBiometrics) -> Unit)? = null,
 ) {
     val isImp = unitSystem == UnitSystem.IMPERIAL
     val lenUnit = if (isImp) "in" else "cm"
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
+    var time by remember { mutableStateOf(currentLocalTimeHhMm()) }
     var weight by remember { mutableStateOf("") }
     var feet by remember(defaultHeightCm, isImp) {
         mutableStateOf(defaultHeightCm?.let { VitalisMath.cmToFeetInches(it).first.toString() } ?: "")
@@ -142,11 +143,20 @@ fun LogCheckInSheet(
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
 
-            IsoDatePickerField(
-                label = "Date",
-                isoDate = date,
-                onDateSelected = { date = it },
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                IsoDatePickerField(
+                    label = "Date",
+                    isoDate = date,
+                    onDateSelected = { date = it },
+                    modifier = Modifier.weight(1.15f),
+                )
+                IsoTimePickerField(
+                    label = "Time",
+                    timeHhMm = time,
+                    onTimeSelected = { time = it },
+                    modifier = Modifier.weight(0.85f),
+                )
+            }
 
             OutlinedTextField(
                 value = weight,
@@ -357,7 +367,7 @@ fun LogCheckInSheet(
                     shape = RoundedCornerShape(50),
                     onClick = {
                         error = null
-                        val effectiveDate = date.parseIsoDateOrNull()?.toString() ?: LocalDate.now().toString()
+                        val effectiveTimestamp = combineDateAndTime(date, time)
                         val sys = systolicText.trim().toIntOrNull()?.takeIf { it in 60..260 }
                         val dia = diastolicText.trim().toIntOrNull()?.takeIf { it in 35..160 }
                         val partialBp = (systolicText.isNotBlank() || diastolicText.isNotBlank()) && (sys == null || dia == null)
@@ -417,7 +427,7 @@ fun LogCheckInSheet(
                         ).any { it != null }
 
                         if (hasRegional && onSaveRegional != null) {
-                            onSaveRegional {
+                            onSaveRegional(effectiveTimestamp) {
                                 copy(
                                     neckCm = pNeck ?: this.neckCm,
                                     chestCm = pChest ?: this.chestCm,
@@ -435,7 +445,7 @@ fun LogCheckInSheet(
                                     respirationBpm = pResp ?: this.respirationBpm,
                                     hydrationLiters = pHydration ?: this.hydrationLiters,
                                     dailySteps = pSteps ?: this.dailySteps,
-                                    updatedAt = effectiveDate,
+                                    updatedAt = effectiveTimestamp,
                                 )
                             }
                         }
@@ -444,7 +454,7 @@ fun LogCheckInSheet(
                             val wKg = if (isImp) VitalisMath.lbsToKg(wVal) else wVal
                             val waistCm = parseLenCm(waist)
                             onSave(
-                                effectiveDate,
+                                effectiveTimestamp,
                                 wKg,
                                 hCm,
                                 hr.trim().toIntOrNull()?.takeIf { it in 25..220 },
@@ -456,7 +466,7 @@ fun LogCheckInSheet(
                             )
                             onDismiss()
                         } else if (weight.isBlank() && sys != null && dia != null) {
-                            onSaveBloodPressure(effectiveDate, sys, dia)
+                            onSaveBloodPressure(effectiveTimestamp, sys, dia)
                             onDismiss()
                         } else if (weight.isBlank() && hasRegional && onSaveRegional != null) {
                             onDismiss()

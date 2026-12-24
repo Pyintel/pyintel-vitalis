@@ -4,7 +4,13 @@ import { BmiTrendChart, type TrendMetricKey } from '../components/BmiTrendChart'
 import { VitalsHistoryCard } from '../components/VitalsHistoryCard';
 import { Modal } from '../components/Modal';
 import { useHealth } from '../context/HealthContext';
-import { classifyBmi, cmToInches, kgToLbs, parseLocalDateMs } from '../utils/bmiMath';
+import {
+  classifyBmi,
+  cmToInches,
+  formatDateTimeLabel,
+  kgToLbs,
+  parseLocalDateMs,
+} from '../utils/bmiMath';
 import { computeRollingTrend } from '../utils/scanMath';
 
 type TimeframeKey = '1M' | '3M' | 'YTD' | '1Y' | 'ALL';
@@ -71,7 +77,7 @@ export function TrendsView() {
     else if (timeframe === 'YTD') cutoff.setMonth(0, 1);
     else if (timeframe === '1Y') cutoff.setFullYear(cutoff.getFullYear() - 1);
     const cutoffMs = cutoff.getTime();
-    return list.filter((e) => new Date(e.recordedAt).getTime() >= cutoffMs);
+    return list.filter((e) => parseLocalDateMs(e.recordedAt) >= cutoffMs);
   }, [profile.regionalHistory, timeframe]);
 
   const metricPoints = useMemo(() => {
@@ -362,7 +368,14 @@ export function TrendsView() {
           </div>
         ) : (
           <div className="divide-y divide-outline-variant/25">
-            {[...profile.measurements].reverse().map((m) => (
+            {[...profile.measurements]
+              .sort((a, b) => {
+                const ta = parseLocalDateMs(a.recordedAt);
+                const tb = parseLocalDateMs(b.recordedAt);
+                if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
+                return b.recordedAt.localeCompare(a.recordedAt);
+              })
+              .map((m) => (
               <div key={m.id} className="py-3.5 flex items-center justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2">
@@ -374,7 +387,7 @@ export function TrendsView() {
                     </span>
                   </div>
                   <p className="text-xs text-on-surface-variant mt-1 font-data">
-                    {m.recordedAt} ·{' '}
+                    {formatDateTimeLabel(m.recordedAt)} ·{' '}
                     {isImperial
                       ? `${kgToLbs(m.weightKg).toFixed(1)} lb`
                       : `${m.weightKg.toFixed(1)} kg`}
