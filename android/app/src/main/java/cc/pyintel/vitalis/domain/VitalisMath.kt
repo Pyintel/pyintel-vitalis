@@ -1,6 +1,11 @@
 package cc.pyintel.vitalis.domain
 
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import kotlin.math.PI
 import kotlin.math.abs
@@ -243,10 +248,10 @@ object VitalisMath {
     ): TrendResult {
         val valid = points
             .mapNotNull { (iso, v) ->
-                val d = runCatching { LocalDate.parse(iso) }.getOrNull()
+                val d = parseLocalDateOrNull(iso)
                 if (d != null && v.isFinite()) Triple(iso, d, v) else null
             }
-            .sortedBy { it.second }
+            .sortedWith(compareBy({ parseEpochMillisOrNull(it.first) ?: it.second.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }, { it.first }))
 
         if (valid.isEmpty()) return TrendResult(emptyList(), null, null)
 
@@ -283,8 +288,64 @@ object VitalisMath {
     }
 
     fun daysBetweenIso(a: String, b: String): Long {
-        val da = runCatching { LocalDate.parse(a) }.getOrNull() ?: return 0L
-        val db = runCatching { LocalDate.parse(b) }.getOrNull() ?: return 0L
+        val da = parseLocalDateOrNull(a) ?: return 0L
+        val db = parseLocalDateOrNull(b) ?: return 0L
         return ChronoUnit.DAYS.between(da, db)
+    }
+
+    fun hasTimeComponent(iso: String): Boolean {
+        val trimmed = iso.trim()
+        return trimmed.contains('T') || trimmed.contains(' ')
+    }
+
+    fun parseLocalDateOrNull(iso: String): LocalDate? {
+        val trimmed = iso.trim()
+        if (trimmed.isEmpty()) return null
+        if (!hasTimeComponent(trimmed)) {
+            return runCatching { LocalDate.parse(trimmed) }.getOrNull()
+        }
+        return runCatching {
+            Instant.parse(trimmed).atZone(ZoneId.systemDefault()).toLocalDate()
+        }.recoverCatching {
+            OffsetDateTime.parse(trimmed).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate()
+        }.recoverCatching {
+            LocalDateTime.parse(trimmed.replace(' ', 'T')).toLocalDate()
+        }.recoverCatching {
+            if (trimmed.length >= 10) LocalDate.parse(trimmed.substring(0, 10)) else error("bad date")
+        }.getOrNull()
+    }
+
+    fun parseEpochMillisOrNull(iso: String): Long? {
+        val trimmed = iso.trim()
+        if (trimmed.isEmpty()) return null
+        if (!hasTimeComponent(trimmed)) {
+            return runCatching {
+                LocalDate.parse(trimmed).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }.getOrNull()
+        }
+        return runCatching {
+            Instant.parse(trimmed).toEpochMilli()
+        }.recoverCatching {
+            OffsetDateTime.parse(trimmed).toInstant().toEpochMilli()
+        }.recoverCatching {
+            LocalDateTime.parse(trimmed.replace(' ', 'T')).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }.recoverCatching {
+            if (trimmed.length >= 10) {
+                LocalDate.parse(trimmed.substring(0, 10)).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            } else {
+                error("bad date")
+            }
+        }.getOrNull()
+    }
+
+    private val TIME_LABEL_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    private val DATE_LABEL_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+
+    fun formatDateTimeLabel(iso: String): String {
+        val trimmed = iso.trim()
+        if (!hasTimeComponent(trimmed)) return trimmed
+        val millis = parseEpochMillisOrNull(trimmed) ?: return trimmed
+        val zdt = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())
+        return "${zdt.format(DATE_LABEL_FORMATTER)} · ${zdt.format(TIME_LABEL_FORMATTER)}"
     }
 }

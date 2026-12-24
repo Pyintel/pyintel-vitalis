@@ -504,8 +504,8 @@ fun VitalisApp(
             onSaveBloodPressure = { date, sys, dia ->
                 viewModel.logBloodPressure(date, sys, dia)
             },
-            onSaveRegional = { patch ->
-                viewModel.updateRegional(patch)
+            onSaveRegional = { recordedAt, patch ->
+                viewModel.updateRegional(patch = patch, recordedAt = recordedAt)
             },
         )
     }

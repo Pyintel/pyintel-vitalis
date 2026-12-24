@@ -276,9 +276,9 @@ object HealthConnectManager {
         val instant = if (recordedAt == LocalDate.now().toString()) {
             Instant.now()
         } else {
-            runCatching {
-                LocalDate.parse(recordedAt).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant()
-            }.getOrElse { Instant.now() }
+            cc.pyintel.vitalis.domain.VitalisMath.parseEpochMillisOrNull(recordedAt)
+                ?.let(Instant::ofEpochMilli)
+                ?: Instant.now()
         }
         val zoneOffset = ZoneId.systemDefault().rules.getOffset(instant)
         val version = System.currentTimeMillis()

@@ -30,6 +30,8 @@ data class DeletedIds(
     val scans: List<String> = emptyList(),
     val goals: List<String> = emptyList(),
     val labReports: List<String> = emptyList(),
+    val regionalHistory: List<String> = emptyList(),
+    val nutritionEntries: List<String> = emptyList(),
 )
 
 @Serializable
@@ -78,6 +80,67 @@ data class RegionalBiometrics(
     val calfCm: Double? = null,
     val dailySteps: Int? = null,
 )
+
+@Serializable
+data class RegionalBiometricsEntry(
+    val id: String,
+    val recordedAt: String, // Full ISO timestamp or YYYY-MM-DDTHH:mm
+    val source: String? = null,
+    val values: RegionalBiometrics,
+)
+
+@Serializable
+data class NutritionTargets(
+    val calories: Double,
+    val proteinG: Double? = null,
+    val carbsG: Double? = null,
+    val fatG: Double? = null,
+    val fiberG: Double? = null,
+    val waterMl: Double? = null,
+    val custom: Map<String, Double> = emptyMap(),
+)
+
+@Serializable
+data class NutritionConfig(
+    val schemaVersion: Int = 1,
+    val goal: String,
+    val dietStyle: String? = null,
+    val restrictions: List<String> = emptyList(),
+    val targets: NutritionTargets,
+    val meals: List<String> = emptyList(),
+    val notes: String? = null,
+)
+
+@Serializable
+data class FoodEntry(
+    val id: String,
+    val date: String, // YYYY-MM-DD
+    val meal: String,
+    val name: String,
+    val calories: Double,
+    val proteinG: Double,
+    val carbsG: Double,
+    val fatG: Double,
+    val fiberG: Double? = null,
+    val loggedAt: String? = null,
+    val missing: List<String> = emptyList(),
+    val source: String? = null,
+)
+
+@Serializable
+data class NutritionProfileState(
+    val config: NutritionConfig? = null,
+    val entries: List<FoodEntry> = emptyList(),
+    val updatedAt: String? = null,
+)
+
+fun RegionalBiometrics.hasAnyMetric(): Boolean = listOf<Any?>(
+    neckCm, sleepHours, hrvMs, hydrationLiters,
+    chestCm, chestBreadthCm, shoulderCm, systolicBp, diastolicBp, spo2Pct, respirationBpm,
+    hipsCm, bodyFatPct,
+    bicepRightCm, bicepLeftCm, forearmCm, gripStrengthKg,
+    thighCm, calfCm, dailySteps,
+).any { it != null }
 
 @Serializable
 data class WorkoutSetEntry(
@@ -190,6 +253,8 @@ data class VitalisProfile(
     val measurements: List<BodyMeasurement> = emptyList(),
     val workouts: List<WorkoutSetEntry> = emptyList(),
     val regional: RegionalBiometrics = RegionalBiometrics(),
+    val regionalHistory: List<RegionalBiometricsEntry> = emptyList(),
+    val nutrition: NutritionProfileState? = null,
     val scans: List<BodyScanRecord> = emptyList(),
     val goals: List<GoalMilestone> = emptyList(),
     val labReports: List<LabReportRecord> = emptyList(),

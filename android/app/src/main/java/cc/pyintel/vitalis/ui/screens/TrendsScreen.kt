@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.pyintel.vitalis.domain.BodyMeasurement
+import cc.pyintel.vitalis.domain.RegionalBiometricsEntry
 import cc.pyintel.vitalis.domain.UnitSystem
 import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.ui.VitalisViewModel
@@ -75,6 +76,13 @@ private enum class TrendMetric(val label: String) {
     BODY_FAT("Body Fat"),
 }
 
+private enum class RegionalHistoryFilter(val label: String) {
+    ALL("All"),
+    CARDIO("Cardio / BP"),
+    RECOVERY("Recovery"),
+    TAPE("Tape"),
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TrendsScreen(
@@ -88,6 +96,7 @@ fun TrendsScreen(
 
     var metric by remember { mutableStateOf(TrendMetric.WEIGHT) }
     var smoothWindow by remember { mutableIntStateOf(7) }
+    var regionalFilter by remember { mutableStateOf(RegionalHistoryFilter.ALL) }
     var pendingDelete by remember { mutableStateOf<BodyMeasurement?>(null) }
     var editingEntry by remember { mutableStateOf<BodyMeasurement?>(null) }
 
@@ -127,7 +136,33 @@ fun TrendsScreen(
         if (rem == 0.0) 0.0 else if (sign(rem) == sign(slope)) abs(rem) / abs(slope) else null
     }
 
-    val reversedMeasurements = remember(profile.measurements) { profile.measurements.reversed() }
+    val reversedMeasurements = remember(profile.measurements) {
+        profile.measurements.sortedWith(
+            compareByDescending<BodyMeasurement> { VitalisMath.parseEpochMillisOrNull(it.recordedAt) ?: 0L }
+                .thenByDescending { it.recordedAt },
+        )
+    }
+
+    val filteredRegionalHistory = remember(profile.regionalHistory, regionalFilter) {
+        profile.regionalHistory
+            .filter { entry ->
+                val v = entry.values
+                when (regionalFilter) {
+                    RegionalHistoryFilter.ALL -> true
+                    RegionalHistoryFilter.CARDIO -> v.systolicBp != null || v.diastolicBp != null || v.spo2Pct != null || v.respirationBpm != null
+                    RegionalHistoryFilter.RECOVERY -> v.sleepHours != null || v.hrvMs != null || v.hydrationLiters != null || v.dailySteps != null
+                    RegionalHistoryFilter.TAPE -> listOfNotNull(
+                        v.neckCm, v.chestCm, v.chestBreadthCm, v.shoulderCm,
+                        v.hipsCm, v.bicepRightCm, v.bicepLeftCm, v.forearmCm,
+                        v.thighCm, v.calfCm, v.bodyFatPct, v.gripStrengthKg,
+                    ).isNotEmpty()
+                }
+            }
+            .sortedWith(
+                compareByDescending<RegionalBiometricsEntry> { VitalisMath.parseEpochMillisOrNull(it.recordedAt) ?: 0L }
+                    .thenByDescending { it.recordedAt },
+            )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -275,7 +310,7 @@ fun TrendsScreen(
                     val displayMax = minV + span
 
                     val dateOffsets = remember(trend.series) {
-                        val parsed = trend.series.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }
+                        val parsed = trend.series.mapNotNull { VitalisMath.parseLocalDateOrNull(it.date) }
                         val first = parsed.firstOrNull()
                         if (first != null && parsed.size == trend.series.size) {
                             parsed.map { ChronoUnit.DAYS.between(first, it).toFloat() }
@@ -284,8 +319,8 @@ fun TrendsScreen(
                         }
                     }
                     val maxDayOffset = (dateOffsets.lastOrNull() ?: 0f).coerceAtLeast(1f)
-                    val startDateLabel = trend.series.first().date
-                    val endDateLabel = trend.series.last().date
+                    val startDateLabel = VitalisMath.formatDateTimeLabel(trend.series.first().date)
+                    val endDateLabel = VitalisMath.formatDateTimeLabel(trend.series.last().date)
 
                     Column(
                         modifier = Modifier
@@ -475,7 +510,7 @@ fun TrendsScreen(
                             m.bodyFatPct?.let { append(" · ${it.formatUs(1)}% BF") }
                         }
                         Text(
-                            "${m.recordedAt} · $wt$extra",
+                            "${VitalisMath.formatDateTimeLabel(m.recordedAt)} · $wt$extra",
                             fontFamily = VitalisMono,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -499,6 +534,108 @@ fun TrendsScreen(
                 }
             }
         }
+
+        if (profile.regionalHistory.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Vitals & Regional History (${filteredRegionalHistory.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        RegionalHistoryFilter.entries.forEach { f ->
+                            FilterChip(
+                                selected = regionalFilter == f,
+                                onClick = { regionalFilter = f },
+                                label = { Text(f.label) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(items = filteredRegionalHistory, key = { "rh-${it.id}" }) { entry ->
+                val summaryParts = remember(entry, isImp) {
+                    val v = entry.values
+                    buildList {
+                        if (v.systolicBp != null && v.diastolicBp != null) {
+                            add("BP ${v.systolicBp}/${v.diastolicBp} mmHg")
+                        } else if (v.systolicBp != null) {
+                            add("Sys ${v.systolicBp}")
+                        } else if (v.diastolicBp != null) {
+                            add("Dia ${v.diastolicBp}")
+                        }
+                        v.spo2Pct?.let { add("SpO2 ${it.formatUs(1)}%") }
+                        v.respirationBpm?.let { add("Resp ${it.formatUs(1)}/min") }
+                        v.hrvMs?.let { add("HRV $it ms") }
+                        v.sleepHours?.let { add("Sleep ${it.formatUs(1)} h") }
+                        v.hydrationLiters?.let { add("Water ${it.formatUs(1)} L") }
+                        v.dailySteps?.let { add("$it steps") }
+                        v.bodyFatPct?.let { add("BF ${it.formatUs(1)}%") }
+                        fun addLen(label: String, cm: Double?) {
+                            cm?.let {
+                                val txt = if (isImp) "${VitalisMath.cmToInches(it).formatUs(1)} in" else "${it.formatUs(1)} cm"
+                                add("$label $txt")
+                            }
+                        }
+                        addLen("Neck", v.neckCm)
+                        addLen("Chest", v.chestCm)
+                        addLen("Chest W", v.chestBreadthCm)
+                        addLen("Shoulders", v.shoulderCm)
+                        addLen("Hips", v.hipsCm)
+                        addLen("Bicep R", v.bicepRightCm)
+                        addLen("Bicep L", v.bicepLeftCm)
+                        addLen("Forearm", v.forearmCm)
+                        v.gripStrengthKg?.let {
+                            add(if (isImp) "Grip ${VitalisMath.kgToLbs(it).formatUs(1)} lb" else "Grip ${it.formatUs(1)} kg")
+                        }
+                        addLen("Thigh", v.thighCm)
+                        addLen("Calf", v.calfCm)
+                    }
+                }
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                VitalisMath.formatDateTimeLabel(entry.recordedAt),
+                                fontFamily = VitalisMono,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            entry.source?.takeIf { it.isNotBlank() }?.let { src ->
+                                Text(
+                                    src,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (summaryParts.isNotEmpty()) {
+                            Text(
+                                summaryParts.joinToString(" · "),
+                                fontFamily = VitalisMono,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pendingDelete?.let { entry ->
@@ -507,7 +644,7 @@ fun TrendsScreen(
             title = { Text("Delete Check-In?") },
             text = {
                 val wt = if (isImp) "${VitalisMath.kgToLbs(entry.weightKg).formatUs(1)} lb" else "${entry.weightKg.formatUs(1)} kg"
-                Text("Remove your ${entry.recordedAt} check-in ($wt, BMI ${entry.bmi.formatUs(1)})? This cannot be undone.")
+                Text("Remove your ${VitalisMath.formatDateTimeLabel(entry.recordedAt)} check-in ($wt, BMI ${entry.bmi.formatUs(1)})? This cannot be undone.")
             },
             confirmButton = {
                 TextButton(
