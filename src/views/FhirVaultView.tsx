@@ -24,9 +24,11 @@ export function FhirVaultView() {
       measurementsToFhirBundle(
         profile.measurements,
         user?.sub || 'vitalis-user',
-        profile.labReports ?? []
+        profile.labReports ?? [],
+        profile.regional,
+        profile.regionalHistory
       ),
-    [profile.measurements, profile.labReports, user?.sub]
+    [profile.measurements, profile.labReports, profile.regional, profile.regionalHistory, user?.sub]
   );
 
   const bundleJson = useMemo(() => JSON.stringify(bundle, null, 2), [bundle]);
