@@ -1,49 +1,18 @@
 // Nutrition: config schema, AI onboarding prompt, JSON import validation, local storage.
 
+import type { FoodEntry, NutritionConfig, NutritionTargets } from '../types/health';
+
+export type { FoodEntry, NutritionConfig, NutritionTargets };
+
 export const NUTRITION_SCHEMA_VERSION = 1;
-
-export interface NutritionTargets {
-  calories: number;
-  proteinG?: number;
-  carbsG?: number;
-  fatG?: number;
-  fiberG?: number;
-  waterMl?: number;
-  /** Any extra tracked nutrient, e.g. { sodiumMg: 2300 } */
-  custom?: Record<string, number>;
-}
-
-export interface NutritionConfig {
-  schemaVersion: number;
-  goal: string; // e.g. fat_loss | maintenance | muscle_gain | custom text
-  dietStyle?: string;
-  restrictions?: string[];
-  targets: NutritionTargets;
-  meals: string[]; // meal slot names
-  notes?: string;
-}
-
-export interface FoodEntry {
-  id: string;
-  date: string; // YYYY-MM-DD
-  meal: string;
-  name: string;
-  calories: number;
-  proteinG: number;
-  carbsG: number;
-  fatG: number;
-  fiberG?: number;
-  /** Nutrients the data source did not provide (logged as 0, never estimated). */
-  missing?: string[];
-  source?: string;
-}
 
 export interface NutritionState {
   config: NutritionConfig | null;
   entries: FoodEntry[];
 }
 
-const KEY = 'vitalis.nutrition.v1';
+export const NUTRITION_LEGACY_STORAGE_KEY = 'vitalis.nutrition.v1';
+const KEY = NUTRITION_LEGACY_STORAGE_KEY;
 
 export const DEFAULT_MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
 

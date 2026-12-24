@@ -194,7 +194,8 @@ export type PushCloudProfileResult =
 export async function pushCloudProfile(
   token: string | null | undefined,
   profile: VitalisProfile,
-  baseVersion?: number | null
+  baseVersion?: number | null,
+  keepalive?: boolean
 ): Promise<PushCloudProfileResult> {
   const base = resolveVitalisApiBase();
   const extraHeaders: Record<string, string> = {};
@@ -206,6 +207,7 @@ export async function pushCloudProfile(
     credentials: credentialsFor(base),
     headers: headersWithToken(token, extraHeaders),
     body: JSON.stringify(profile),
+    ...(keepalive ? { keepalive: true } : {}),
   });
   if (res.status === 409) {
     const conflictData = (await res.json().catch(() => ({}))) as {

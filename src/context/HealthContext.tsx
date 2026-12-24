@@ -5,9 +5,11 @@ import type {
   BodyRegionId,
   BodyScanRecord,
   DeletedIds,
+  FoodEntry,
   GoalMilestone,
   HabitDayLog,
   LabReportRecord,
+  NutritionConfig,
   RegionalBiometrics,
   RegionalBiometricsEntry,
   ScanBgModel,
@@ -18,11 +20,13 @@ import type {
   WorkoutSetEntry,
 } from '../types/health';
 import { calculateBmi, sortMeasurementsChronologically } from '../utils/bmiMath';
+import { NUTRITION_LEGACY_STORAGE_KEY, type NutritionState } from '../utils/nutrition';
 import {
   EMPTY_PROFILE,
   labReportContentKey,
   mergeProfiles,
   normalizeProfile,
+  sortFoodEntriesChronologically,
   sortLabReportsChronologically,
   sortRegionalHistoryChronologically,
   sortScansChronologically,
@@ -91,8 +95,15 @@ interface HealthContextValue {
   toast: string | null;
   dismissToast: () => void;
   addMeasurement: (input: NewMeasurementInput) => void;
-  updateRegionalBiometrics: (patch: RegionalBiometricsPatch, label?: string) => void;
+  updateRegionalBiometrics: (
+    patch: RegionalBiometricsPatch,
+    label?: string,
+    recordedAt?: string
+  ) => void;
   deleteRegionalHistoryEntry: (id: string) => void;
+  updateNutritionConfig: (config: NutritionConfig | null) => void;
+  addFoodEntry: (entry: Omit<FoodEntry, 'id'>) => void;
+  deleteFoodEntry: (id: string) => void;
   importMeasurements: (items: NewMeasurementInput[]) => number;
   deleteMeasurement: (id: string) => void;
   addWorkoutSet: (input: NewWorkoutSetInput) => void;
@@ -188,6 +199,37 @@ function saveDirtyFlag(sub: string, dirty: boolean): void {
   }
 }
 
+function loadLegacyNutrition(): NutritionState | null {
+  try {
+    const raw = window.localStorage.getItem(NUTRITION_LEGACY_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<NutritionState>;
+    const config = parsed.config && typeof parsed.config === 'object' ? parsed.config : null;
+    const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
+    if (!config && entries.length === 0) return null;
+    return { config, entries };
+  } catch {
+    return null;
+  }
+}
+
+function normalizeRecordedAtIso(recordedAt?: string): string {
+  if (!recordedAt || !recordedAt.trim()) return new Date().toISOString();
+  const trimmed = recordedAt.trim();
+  const localMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (localMatch) {
+    const [, y, m, d, hh, mm, ss] = localMatch;
+    const dt = new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss || '0'));
+    if (Number.isFinite(dt.getTime())) return dt.toISOString();
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isFinite(parsed.getTime())) return parsed.toISOString();
+  return new Date().toISOString();
+}
+
+const MAX_KEEPALIVE_BYTES = 60_000;
+const MAX_CONFLICT_RETRIES = 3;
+
 function addDeletedId(
   deletedIds: DeletedIds | undefined,
   bucket: keyof DeletedIds,
@@ -267,45 +309,40 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
     async (
       sub: string,
       payload: VitalisProfile,
-      baseVersion: number | null
+      baseVersion: number | null,
+      opts?: { keepalive?: boolean }
     ): Promise<boolean> => {
       const token = authTokenRef.current;
-      const stripped = stripScanImages(payload);
 
-      const attempt = async (body: VitalisProfile, version: number | null) =>
-        pushCloudProfile(token, body, version);
+      const attempt = async (body: VitalisProfile, version: number | null) => {
+        const serializedLen = opts?.keepalive ? JSON.stringify(body).length : 0;
+        const safeKeepalive = Boolean(opts?.keepalive && serializedLen <= MAX_KEEPALIVE_BYTES);
+        return pushCloudProfile(token, body, version, safeKeepalive);
+      };
 
-      let res = await attempt(stripped, baseVersion);
-      if (res.ok) {
-        if (activeSubRef.current !== sub) return true;
+      let currentPayload = stripScanImages(payload);
+      let currentVersion = baseVersion;
+
+      for (let i = 0; i <= MAX_CONFLICT_RETRIES; i += 1) {
+        const res = await attempt(currentPayload, currentVersion);
+        if (res.ok) {
+          if (activeSubRef.current !== sub) return true;
+          versionRef.current = res.version;
+          markDirty(sub, false);
+          setLastSyncedAt(res.updatedAt);
+          setSyncStatus('synced');
+          return true;
+        }
+
+        if (activeSubRef.current !== sub) return false;
+        const reMerged = mergeProfiles(res.profile, profileRef.current);
+        commitProfileState(reMerged, sub);
         versionRef.current = res.version;
-        markDirty(sub, false);
-        setLastSyncedAt(res.updatedAt);
-        setSyncStatus('synced');
-        return true;
-      }
-
-      // 409 Conflict: re-merge against latest server state and retry once
-      if (activeSubRef.current !== sub) return false;
-      const reMerged = mergeProfiles(res.profile, profileRef.current);
-      commitProfileState(reMerged, sub);
-      versionRef.current = res.version;
-
-      res = await attempt(stripScanImages(reMerged), res.version);
-      if (res.ok) {
-        if (activeSubRef.current !== sub) return true;
-        versionRef.current = res.version;
-        markDirty(sub, false);
-        setLastSyncedAt(res.updatedAt);
-        setSyncStatus('synced');
-        return true;
+        currentPayload = stripScanImages(reMerged);
+        currentVersion = res.version;
       }
 
       if (activeSubRef.current !== sub) return false;
-      // Keep latest conflict snapshot locally merged so nothing is lost
-      const finalMerged = mergeProfiles(res.profile, profileRef.current);
-      commitProfileState(finalMerged, sub);
-      versionRef.current = res.version;
       markDirty(sub, true);
       setSyncStatus('error');
       return false;
@@ -313,14 +350,14 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
     [commitProfileState, markDirty]
   );
 
-  const flushPendingPush = useCallback(async () => {
+  const flushPendingPush = useCallback(async (opts?: { keepalive?: boolean }) => {
     const sub = activeSubRef.current;
     if (!sub || !authenticatedRef.current || !cloudReadyRef.current) return;
     if (!dirtyRef.current && pushTimerRef.current === null) return;
     cancelPendingPush();
     setSyncStatus('syncing');
     try {
-      await pushProfileWithRetry(sub, profileRef.current, versionRef.current);
+      await pushProfileWithRetry(sub, profileRef.current, versionRef.current, opts);
     } catch {
       if (activeSubRef.current === sub) {
         markDirty(sub, true);
@@ -410,8 +447,37 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
 
     const userSub = user.sub;
     activeSubRef.current = userSub;
-    const baseProfile = loadLocalProfileForUser(userSub);
-    dirtyRef.current = loadDirtyFlag(userSub);
+    let baseProfile = loadLocalProfileForUser(userSub);
+    let dirty = loadDirtyFlag(userSub);
+
+    // One-time migration from legacy vitalis.nutrition.v1 storage key into profile.nutrition
+    const hasNutrition =
+      Boolean(baseProfile.nutrition?.config) || (baseProfile.nutrition?.entries?.length ?? 0) > 0;
+    if (!hasNutrition) {
+      const legacyNutrition = loadLegacyNutrition();
+      if (legacyNutrition) {
+        const nowIso = new Date().toISOString();
+        baseProfile = normalizeProfile({
+          ...baseProfile,
+          nutrition: {
+            config: legacyNutrition.config,
+            entries: legacyNutrition.entries,
+            updatedAt: nowIso,
+          },
+          updatedAt: nowIso,
+        });
+        dirty = true;
+        saveLocalProfileForUser(userSub, baseProfile);
+        saveDirtyFlag(userSub, true);
+        try {
+          window.localStorage.removeItem(NUTRITION_LEGACY_STORAGE_KEY);
+        } catch {
+          // Ignore storage removal errors
+        }
+      }
+    }
+
+    dirtyRef.current = dirty;
     profileRef.current = baseProfile;
     setProfile(baseProfile);
 
@@ -465,11 +531,11 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        void flushPendingPush();
+        void flushPendingPush({ keepalive: true });
       }
     };
     const onPageHide = () => {
-      void flushPendingPush();
+      void flushPendingPush({ keepalive: true });
     };
 
     window.addEventListener('online', onOnline);
@@ -546,9 +612,10 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateRegionalBiometrics = useCallback(
-    (patch: RegionalBiometricsPatch, label = 'Regional metrics') => {
+    (patch: RegionalBiometricsPatch, label = 'Regional metrics', recordedAt?: string) => {
       const cur = profileRef.current;
       const nowIso = new Date().toISOString();
+      const entryRecordedAt = normalizeRecordedAtIso(recordedAt);
       const nextRegional: RegionalBiometrics = { ...cur.regional };
       const mutable = nextRegional as Record<string, unknown>;
       const loggedValues: Record<string, number> = {};
@@ -586,7 +653,7 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
       if (Object.keys(loggedValues).length > 0) {
         nextHistory.push({
           id: crypto.randomUUID(),
-          recordedAt: nowIso,
+          recordedAt: entryRecordedAt,
           source: label,
           values: loggedValues,
         });
@@ -617,6 +684,63 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
         },
       });
       showToast('Removed metric history entry');
+    },
+    [persist, showToast]
+  );
+
+  const updateNutritionConfig = useCallback(
+    (config: NutritionConfig | null) => {
+      const cur = profileRef.current;
+      const nowIso = new Date().toISOString();
+      persist({
+        ...cur,
+        nutrition: {
+          config,
+          entries: cur.nutrition?.entries ?? [],
+          updatedAt: nowIso,
+        },
+      });
+      showToast(config ? 'Nutrition profile saved' : 'Nutrition profile cleared');
+    },
+    [persist, showToast]
+  );
+
+  const addFoodEntry = useCallback(
+    (input: Omit<FoodEntry, 'id'>) => {
+      const cur = profileRef.current;
+      const nowIso = new Date().toISOString();
+      const entry: FoodEntry = {
+        ...input,
+        id: crypto.randomUUID(),
+        loggedAt: normalizeRecordedAtIso(input.loggedAt),
+      };
+      persist({
+        ...cur,
+        nutrition: {
+          config: cur.nutrition?.config ?? null,
+          entries: sortFoodEntriesChronologically([...(cur.nutrition?.entries ?? []), entry]),
+          updatedAt: nowIso,
+        },
+      });
+      showToast(`Logged ${entry.name}`);
+    },
+    [persist, showToast]
+  );
+
+  const deleteFoodEntry = useCallback(
+    (id: string) => {
+      const cur = profileRef.current;
+      const nowIso = new Date().toISOString();
+      persist({
+        ...cur,
+        nutrition: {
+          config: cur.nutrition?.config ?? null,
+          entries: (cur.nutrition?.entries ?? []).filter((e) => e.id !== id),
+          updatedAt: nowIso,
+        },
+        deletedIds: addDeletedId(cur.deletedIds, 'nutritionEntries', id),
+      });
+      showToast('Food entry removed');
     },
     [persist, showToast]
   );
@@ -1208,6 +1332,9 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
         addMeasurement,
         updateRegionalBiometrics,
         deleteRegionalHistoryEntry,
+        updateNutritionConfig,
+        addFoodEntry,
+        deleteFoodEntry,
         importMeasurements,
         deleteMeasurement,
         addWorkoutSet,

@@ -221,3 +221,98 @@ test('mergeProfiles handles scalar fields cleanly for fresh device and explicit 
   assert.equal(explicitClear.privacyPinHash, null);
   assert.equal(explicitClear.targetWeightKg, null);
 });
+
+test('mergeProfiles unions regionalHistory and respects deletedIds.regionalHistory tombstones', () => {
+  const merged = mergeProfiles(
+    {
+      updatedAt: '2026-06-10T10:00:00.000Z',
+      regionalHistory: [
+        { id: 'rh1', recordedAt: '2026-06-01T08:00:00.000Z', source: 'Chest', values: { chestCm: 100 } },
+        { id: 'rh_del', recordedAt: '2026-06-02T08:00:00.000Z', source: 'Arms', values: { bicepRightCm: 36 } },
+      ],
+      deletedIds: { regionalHistory: ['rh_del'] },
+    },
+    {
+      updatedAt: '2026-06-10T12:00:00.000Z',
+      regionalHistory: [
+        { id: 'rh_del', recordedAt: '2026-06-02T08:00:00.000Z', source: 'Arms', values: { bicepRightCm: 36 } },
+        { id: 'rh2', recordedAt: '2026-06-05T08:00:00.000Z', source: 'Head', values: { neckCm: 39 } },
+      ],
+    }
+  );
+
+  assert.deepEqual(
+    merged.regionalHistory?.map((e) => e.id),
+    ['rh1', 'rh2']
+  );
+  assert.deepEqual(merged.deletedIds?.regionalHistory, ['rh_del']);
+});
+
+test('mergeProfiles merges nutrition config by updatedAt, unions entries, and respects tombstones', () => {
+  const merged = mergeProfiles(
+    {
+      nutrition: {
+        updatedAt: '2026-06-10T09:00:00.000Z',
+        config: {
+          schemaVersion: 1,
+          goal: 'maintenance',
+          targets: { calories: 2500 },
+          meals: ['Breakfast', 'Lunch', 'Dinner'],
+        },
+        entries: [
+          { id: 'f1', date: '2026-06-10', meal: 'Breakfast', name: 'Oats', calories: 350, proteinG: 12, carbsG: 60, fatG: 6 },
+          { id: 'f_del', date: '2026-06-10', meal: 'Lunch', name: 'Typo', calories: 100, proteinG: 0, carbsG: 0, fatG: 0 },
+        ],
+      },
+    },
+    {
+      nutrition: {
+        updatedAt: '2026-06-10T11:00:00.000Z',
+        config: {
+          schemaVersion: 1,
+          goal: 'fat_loss',
+          targets: { calories: 2000, proteinG: 160 },
+          meals: ['Breakfast', 'Lunch', 'Dinner', 'Snacks'],
+        },
+        entries: [
+          { id: 'f_del', date: '2026-06-10', meal: 'Lunch', name: 'Typo', calories: 100, proteinG: 0, carbsG: 0, fatG: 0 },
+          { id: 'f2', date: '2026-06-10', meal: 'Dinner', name: 'Salmon', calories: 550, proteinG: 42, carbsG: 5, fatG: 36 },
+        ],
+      },
+      deletedIds: { nutritionEntries: ['f_del'] },
+    }
+  );
+
+  assert.equal(merged.nutrition?.config?.goal, 'fat_loss');
+  assert.equal(merged.nutrition?.config?.targets.calories, 2000);
+  assert.deepEqual(
+    merged.nutrition?.entries?.map((e) => e.id),
+    ['f1', 'f2']
+  );
+  assert.deepEqual(merged.deletedIds?.nutritionEntries, ['f_del']);
+  assert.equal(merged.nutrition?.updatedAt, '2026-06-10T11:00:00.000Z');
+});
+
+test('mergeProfiles does not resurrect explicitly cleared (null) regional fields on strictly newer side', () => {
+  const merged = mergeProfiles(
+    {
+      regional: {
+        updatedAt: '2026-06-05T08:00:00.000Z',
+        chestCm: 102,
+        neckCm: 39,
+        hrvMs: 60,
+      },
+    },
+    {
+      regional: {
+        updatedAt: '2026-06-06T08:00:00.000Z',
+        chestCm: 100,
+        neckCm: null as unknown as number,
+      },
+    }
+  );
+
+  assert.equal(merged.regional.chestCm, 100);
+  assert.equal('neckCm' in merged.regional, false);
+  assert.equal(merged.regional.hrvMs, 60);
+});

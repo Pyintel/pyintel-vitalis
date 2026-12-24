@@ -115,6 +115,7 @@ const ALLOWED_PROFILE_KEYS = new Set<string>([
   'workouts',
   'regional',
   'regionalHistory',
+  'nutrition',
   'scans',
   'goals',
   'labReports',

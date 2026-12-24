@@ -1,14 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { FoodLookup } from '../components/FoodLookup';
 import { Check, ClipboardCopy, Trash2, Utensils } from 'lucide-react';
+import { useHealth } from '../context/HealthContext';
 import {
   buildOnboardingPrompt,
-  loadNutrition,
+  DEFAULT_MEALS,
   parseNutritionConfig,
-  saveNutrition,
   todayIso,
-  type FoodEntry,
-  type NutritionState,
 } from '../utils/nutrition';
 
 const CARD =
@@ -36,18 +34,30 @@ function Bar({ label, value, target, unit }: { label: string; value: number; tar
   );
 }
 
+function nowTimeHHMM(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function formatLoggedTime(iso?: string): string | null {
+  if (!iso) return null;
+  const dt = new Date(iso);
+  if (!Number.isFinite(dt.getTime())) return null;
+  return dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
 export function NutritionView() {
-  const [state, setState] = useState<NutritionState>(loadNutrition);
+  const { profile, updateNutritionConfig, addFoodEntry, deleteFoodEntry } = useHealth();
   const [date, setDate] = useState(todayIso);
+  const [time, setTime] = useState(nowTimeHHMM);
   const [pasted, setPasted] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [f, setF] = useState({ name: '', meal: '', calories: '', proteinG: '', carbsG: '', fatG: '' });
 
-  useEffect(() => saveNutrition(state), [state]);
-
-  const { config, entries } = state;
-  const meals = config?.meals ?? ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
+  const config = profile.nutrition?.config ?? null;
+  const entries = profile.nutrition?.entries ?? [];
+  const meals = config?.meals?.length ? config.meals : DEFAULT_MEALS;
   const day = useMemo(() => entries.filter((e) => e.date === date), [entries, date]);
   const sum = (k: 'calories' | 'proteinG' | 'carbsG' | 'fatG') => day.reduce((a, e) => a + e[k], 0);
   const t = config?.targets;
@@ -61,7 +71,7 @@ export function NutritionView() {
   function importConfig() {
     const r = parseNutritionConfig(pasted);
     if (!r.ok) return setMsg({ ok: false, text: r.error });
-    setState((s) => ({ ...s, config: r.config }));
+    updateNutritionConfig(r.config);
     setPasted('');
     setMsg({ ok: true, text: 'Nutrition profile imported.' });
   }
@@ -70,17 +80,16 @@ export function NutritionView() {
     e.preventDefault();
     const calories = Number(f.calories);
     if (!f.name.trim() || !Number.isFinite(calories) || calories < 0) return;
-    const entry: FoodEntry = {
-      id: crypto.randomUUID(),
+    addFoodEntry({
       date,
-      meal: f.meal || meals[0],
+      meal: f.meal && meals.includes(f.meal) ? f.meal : meals[0],
       name: f.name.trim(),
       calories,
       proteinG: Number(f.proteinG) || 0,
       carbsG: Number(f.carbsG) || 0,
       fatG: Number(f.fatG) || 0,
-    };
-    setState((s) => ({ ...s, entries: [...s.entries, entry] }));
+      loggedAt: time ? `${date}T${time}` : undefined,
+    });
     setF({ ...f, name: '', calories: '', proteinG: '', carbsG: '', fatG: '' });
   }
 
@@ -104,7 +113,17 @@ export function NutritionView() {
         <Bar label="Fat" value={sum('fatG')} target={t?.fatG} unit="g" />
       </section>
 
-      <FoodLookup onAdd={(d) => setState((s) => ({ ...s, entries: [...s.entries, { ...d, id: crypto.randomUUID(), date, meal: meals[0] }] }))} />
+      <FoodLookup
+        meals={meals}
+        onAdd={(d) =>
+          addFoodEntry({
+            ...d,
+            date,
+            meal: d.meal && meals.includes(d.meal) ? d.meal : meals[0],
+            loggedAt: time ? `${date}T${time}` : undefined,
+          })
+        }
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         <form onSubmit={addEntry} className={CARD + ' space-y-3'}>
@@ -112,11 +131,20 @@ export function NutritionView() {
             <Utensils className="w-4 h-4 text-secondary" /> Log food
           </h2>
           <input className={INPUT} placeholder="Food name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-          <select className={INPUT} value={f.meal || meals[0]} onChange={(e) => setF({ ...f, meal: e.target.value })}>
-            {meals.map((m) => (
-              <option key={m}>{m}</option>
-            ))}
-          </select>
+          <div className="grid grid-cols-2 gap-2">
+            <select className={INPUT} value={f.meal || meals[0]} onChange={(e) => setF({ ...f, meal: e.target.value })}>
+              {meals.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+            <input
+              type="time"
+              aria-label="Time logged"
+              className={INPUT}
+              value={time}
+              onChange={(e) => setTime(e.target.value)}
+            />
+          </div>
           <div className="grid grid-cols-4 gap-2">
             {(['calories', 'proteinG', 'carbsG', 'fatG'] as const).map((k) => (
               <input
@@ -142,20 +170,27 @@ export function NutritionView() {
             return (
               <div key={m}>
                 <p className="text-[11px] font-semibold uppercase tracking-widest text-on-surface-variant">{m}</p>
-                {items.map((e) => (
-                  <div key={e.id} className="flex items-center justify-between text-sm py-1">
-                    <span className="text-on-surface">{e.name}{e.missing ? <em className="text-error text-xs"> (incomplete)</em> : null}</span>
-                    <span className="flex items-center gap-3 font-data text-on-surface-variant">
-                      {Math.round(e.calories)} kcal
-                      <button
-                        aria-label="Delete"
-                        onClick={() => setState((s) => ({ ...s, entries: s.entries.filter((x) => x.id !== e.id) }))}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </span>
-                  </div>
-                ))}
+                {items.map((e) => {
+                  const timeLabel = formatLoggedTime(e.loggedAt);
+                  return (
+                    <div key={e.id} className="flex items-center justify-between text-sm py-1">
+                      <span className="text-on-surface">
+                        {e.name}
+                        {timeLabel ? <span className="text-xs text-on-surface-variant"> · {timeLabel}</span> : null}
+                        {e.missing ? <em className="text-error text-xs"> (incomplete)</em> : null}
+                      </span>
+                      <span className="flex items-center gap-3 font-data text-on-surface-variant">
+                        {Math.round(e.calories)} kcal
+                        <button
+                          aria-label="Delete"
+                          onClick={() => deleteFoodEntry(e.id)}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             );
           })}

@@ -1,10 +1,13 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { Utensils } from 'lucide-react';
-import { loadNutrition, todayIso } from '../utils/nutrition';
+import { useHealth } from '../context/HealthContext';
+import { todayIso } from '../utils/nutrition';
 
 /** Read-only daily nutrition targets (from the AI-imported profile) shown alongside body goals. */
 export function NutritionGoalsCard() {
-  const { config, entries } = useMemo(loadNutrition, []);
+  const { profile } = useHealth();
+  const config = profile.nutrition?.config ?? null;
+  const entries = profile.nutrition?.entries ?? [];
   const today = entries.filter((e) => e.date === todayIso());
   const sum = (k: 'calories' | 'proteinG' | 'carbsG' | 'fatG') => today.reduce((a, e) => a + e[k], 0);
   const t = config?.targets;

@@ -13,14 +13,21 @@ import type { FoodEntry } from '../utils/nutrition';
 
 const INPUT = 'w-full rounded-xl bg-surface-container-low px-3 py-2 text-sm text-on-surface outline-none';
 
-type Draft = Omit<FoodEntry, 'id' | 'date' | 'meal'>;
+type Draft = Omit<FoodEntry, 'id' | 'date' | 'meal' | 'loggedAt'> & { meal?: string };
 
-export function FoodLookup({ onAdd }: { onAdd: (d: Draft) => void }) {
+export function FoodLookup({
+  onAdd,
+  meals = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'],
+}: {
+  onAdd: (d: Draft) => void;
+  meals?: string[];
+}) {
   const [barcode, setBarcode] = useState('');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<FoodItem[]>([]);
   const [selected, setSelected] = useState<FoodItem | null>(null);
   const [grams, setGrams] = useState('100');
+  const [meal, setMeal] = useState(meals[0] ?? 'Breakfast');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -104,10 +111,13 @@ export function FoodLookup({ onAdd }: { onAdd: (d: Draft) => void }) {
   const scaled = selected && g > 0 ? scaleNutrients(selected, g) : {};
   const missing = selected ? missingNutrients(selected) : [];
 
+  const activeMeal = meals.includes(meal) ? meal : meals[0] ?? 'Breakfast';
+
   function add() {
     if (!selected || !(g > 0)) return;
     onAdd({
       name: `${selected.name}${selected.brand ? ` (${selected.brand})` : ''} · ${Math.round(g)} g`,
+      meal: activeMeal,
       calories: scaled.calories ?? 0,
       proteinG: scaled.proteinG ?? 0,
       carbsG: scaled.carbsG ?? 0,
@@ -177,11 +187,23 @@ export function FoodLookup({ onAdd }: { onAdd: (d: Draft) => void }) {
             {selected.name}
             {selected.brand ? ` · ${selected.brand}` : ''}
           </p>
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             <input type="number" min="1" className={INPUT + ' !w-28'} value={grams} onChange={(e) => setGrams(e.target.value)} />
             <span className="text-on-surface-variant">
               g{selected.servingLabel ? ` (serving: ${selected.servingLabel})` : ''}
             </span>
+            <select
+              aria-label="Meal slot"
+              className={INPUT + ' !w-auto ml-auto'}
+              value={activeMeal}
+              onChange={(e) => setMeal(e.target.value)}
+            >
+              {meals.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
           </div>
           <p className="font-data text-sm text-on-surface">
             {(['calories', 'proteinG', 'carbsG', 'fatG', 'fiberG'] as const)

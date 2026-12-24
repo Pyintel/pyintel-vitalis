@@ -170,6 +170,50 @@ export interface LabReportRecord {
   markers: LabMarkerResult[];
 }
 
+export interface NutritionTargets {
+  calories: number;
+  proteinG?: number;
+  carbsG?: number;
+  fatG?: number;
+  fiberG?: number;
+  waterMl?: number;
+  /** Any extra tracked nutrient, e.g. { sodiumMg: 2300 } */
+  custom?: Record<string, number>;
+}
+
+export interface NutritionConfig {
+  schemaVersion: number;
+  goal: string; // e.g. fat_loss | maintenance | muscle_gain | custom text
+  dietStyle?: string;
+  restrictions?: string[];
+  targets: NutritionTargets;
+  meals: string[]; // meal slot names
+  notes?: string;
+}
+
+export interface FoodEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  meal: string;
+  name: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  fiberG?: number;
+  /** Optional ISO timestamp when the food was logged/eaten. */
+  loggedAt?: string;
+  /** Nutrients the data source did not provide (logged as 0, never estimated). */
+  missing?: string[];
+  source?: string;
+}
+
+export interface NutritionProfileState {
+  config?: NutritionConfig | null;
+  entries?: FoodEntry[];
+  updatedAt?: string;
+}
+
 export interface DeletedIds {
   measurements?: string[];
   workouts?: string[];
@@ -177,6 +221,7 @@ export interface DeletedIds {
   goals?: string[];
   labReports?: string[];
   regionalHistory?: string[];
+  nutritionEntries?: string[];
 }
 
 export interface VitalisProfile {
@@ -190,6 +235,7 @@ export interface VitalisProfile {
   workouts: WorkoutSetEntry[];
   regional: RegionalBiometrics;
   regionalHistory?: RegionalBiometricsEntry[];
+  nutrition?: NutritionProfileState;
   scans: BodyScanRecord[];
   goals: GoalMilestone[];
   labReports?: LabReportRecord[];

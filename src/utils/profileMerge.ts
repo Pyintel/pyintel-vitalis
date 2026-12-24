@@ -2,9 +2,11 @@ import type {
   BodyMeasurement,
   BodyScanRecord,
   DeletedIds,
+  FoodEntry,
   GoalMilestone,
   HabitDayLog,
   LabReportRecord,
+  NutritionProfileState,
   RegionalBiometrics,
   RegionalBiometricsEntry,
   ScanBgModel,
@@ -26,6 +28,7 @@ export const EMPTY_PROFILE: VitalisProfile = {
   workouts: [],
   regional: {},
   regionalHistory: [],
+  nutrition: { config: null, entries: [] },
   scans: [],
   goals: [],
   labReports: [],
@@ -71,6 +74,37 @@ export function sortRegionalHistoryChronologically(
   entries: RegionalBiometricsEntry[]
 ): RegionalBiometricsEntry[] {
   return [...entries].sort((a, b) => compareDatesAsc(a.recordedAt, b.recordedAt, a.id, b.id));
+}
+
+export function sortFoodEntriesChronologically(entries: FoodEntry[]): FoodEntry[] {
+  return [...entries].sort((a, b) => {
+    const dateCmp = compareDatesAsc(a.date, b.date, '', '');
+    if (dateCmp !== 0) return dateCmp;
+    if (a.loggedAt && b.loggedAt) {
+      const timeCmp = compareDatesAsc(a.loggedAt, b.loggedAt, a.id, b.id);
+      if (timeCmp !== 0) return timeCmp;
+    } else if (a.loggedAt && !b.loggedAt) {
+      return 1;
+    } else if (!a.loggedAt && b.loggedAt) {
+      return -1;
+    }
+    return a.id.localeCompare(b.id);
+  });
+}
+
+function normalizeNutrition(raw?: NutritionProfileState | null): NutritionProfileState {
+  if (!raw || typeof raw !== 'object') {
+    return { config: null, entries: [] };
+  }
+  const hasConfig = Object.prototype.hasOwnProperty.call(raw, 'config');
+  const config = hasConfig && raw.config && typeof raw.config === 'object' ? { ...raw.config } : null;
+  const entries = Array.isArray(raw.entries) ? sortFoodEntriesChronologically(raw.entries) : [];
+  const updatedAt = typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : undefined;
+  return {
+    config,
+    entries,
+    ...(updatedAt ? { updatedAt } : {}),
+  };
 }
 
 export function normalizeProfile(parsed?: Partial<VitalisProfile> | null): VitalisProfile {
@@ -126,6 +160,7 @@ export function normalizeProfile(parsed?: Partial<VitalisProfile> | null): Vital
     regionalHistory: Array.isArray(parsed.regionalHistory)
       ? sortRegionalHistoryChronologically(parsed.regionalHistory)
       : [],
+    nutrition: normalizeNutrition(parsed.nutrition),
     scans: Array.isArray(parsed.scans) ? sortScansChronologically(parsed.scans) : [],
     goals: Array.isArray(parsed.goals) ? [...parsed.goals] : [],
     labReports: Array.isArray(parsed.labReports)
@@ -161,12 +196,14 @@ function normalizeDeletedIds(raw?: DeletedIds | null): DeletedIds {
   const goals = clean(raw.goals);
   const labReports = clean(raw.labReports);
   const regionalHistory = clean(raw.regionalHistory);
+  const nutritionEntries = clean(raw.nutritionEntries);
   if (measurements) out.measurements = measurements;
   if (workouts) out.workouts = workouts;
   if (scans) out.scans = scans;
   if (goals) out.goals = goals;
   if (labReports) out.labReports = labReports;
   if (regionalHistory) out.regionalHistory = regionalHistory;
+  if (nutritionEntries) out.nutritionEntries = nutritionEntries;
   return out;
 }
 
@@ -185,12 +222,14 @@ function mergeDeletedIds(remote?: DeletedIds, local?: DeletedIds): DeletedIds {
   const goals = unionIdLists(remote?.goals, local?.goals);
   const labReports = unionIdLists(remote?.labReports, local?.labReports);
   const regionalHistory = unionIdLists(remote?.regionalHistory, local?.regionalHistory);
+  const nutritionEntries = unionIdLists(remote?.nutritionEntries, local?.nutritionEntries);
   if (measurements) out.measurements = measurements;
   if (workouts) out.workouts = workouts;
   if (scans) out.scans = scans;
   if (goals) out.goals = goals;
   if (labReports) out.labReports = labReports;
   if (regionalHistory) out.regionalHistory = regionalHistory;
+  if (nutritionEntries) out.nutritionEntries = nutritionEntries;
   return out;
 }
 
@@ -340,10 +379,14 @@ function mergeRecordFields<T extends { updatedAt?: string }>(
   const keys = new Set([...Object.keys(secondary), ...Object.keys(primary)]);
   for (const k of keys) {
     if (k === 'updatedAt') continue;
+    const hasPrimary = Object.prototype.hasOwnProperty.call(primary, k);
     const pVal = primary[k];
     const sVal = secondary[k];
     if (pVal !== undefined && pVal !== null) {
       merged[k] = pVal;
+    } else if (cmp !== 0 && hasPrimary && pVal === null) {
+      // Explicitly cleared on the strictly newer side: do NOT resurrect from older side
+      continue;
     } else if (sVal !== undefined && sVal !== null) {
       merged[k] = sVal;
     }
@@ -358,6 +401,52 @@ function mergeRecordFields<T extends { updatedAt?: string }>(
   }
 
   return merged as T;
+}
+
+function mergeNutrition(
+  remoteRaw: NutritionProfileState | undefined,
+  localRaw: NutritionProfileState | undefined,
+  deletedEntries: Set<string>,
+  remoteProfileUpdatedAt?: string,
+  localProfileUpdatedAt?: string
+): NutritionProfileState {
+  const remote = normalizeNutrition(remoteRaw);
+  const local = normalizeNutrition(localRaw);
+
+  let cmp = compareTimestamps(remote.updatedAt, local.updatedAt);
+  if (cmp === 0) {
+    cmp = compareTimestamps(remoteProfileUpdatedAt, localProfileUpdatedAt);
+  }
+  const remoteWins = cmp > 0;
+
+  const hasRemoteConfig =
+    Boolean(remoteRaw) && Object.prototype.hasOwnProperty.call(remoteRaw, 'config') && remoteRaw?.config !== undefined;
+  const hasLocalConfig =
+    Boolean(localRaw) && Object.prototype.hasOwnProperty.call(localRaw, 'config') && localRaw?.config !== undefined;
+
+  let config: NutritionProfileState['config'] = null;
+  if (cmp > 0) {
+    config = hasRemoteConfig ? remote.config ?? null : local.config ?? null;
+  } else if (cmp < 0) {
+    config = hasLocalConfig ? local.config ?? null : remote.config ?? null;
+  } else {
+    config = local.config ?? remote.config ?? null;
+  }
+
+  const entries = sortFoodEntriesChronologically(
+    mergeById<FoodEntry>(remote.entries ?? [], local.entries ?? [], deletedEntries, remoteWins)
+  );
+
+  const maxUpdated =
+    compareTimestamps(remote.updatedAt, local.updatedAt) >= 0
+      ? remote.updatedAt ?? local.updatedAt
+      : local.updatedAt ?? remote.updatedAt;
+
+  return {
+    config,
+    entries,
+    ...(typeof maxUpdated === 'string' && maxUpdated ? { updatedAt: maxUpdated } : {}),
+  };
 }
 
 function pickScalar<T>(
@@ -411,6 +500,7 @@ export function mergeProfiles(
   const deletedGoals = new Set(deletedIds.goals ?? []);
   const deletedLabReports = new Set(deletedIds.labReports ?? []);
   const deletedRegionalHistory = new Set(deletedIds.regionalHistory ?? []);
+  const deletedNutritionEntries = new Set(deletedIds.nutritionEntries ?? []);
 
   const measurements = sortMeasurementsChronologically(
     mergeById<BodyMeasurement>(
@@ -445,6 +535,13 @@ export function mergeProfiles(
       deletedRegionalHistory,
       remoteNewer
     )
+  );
+  const nutrition = mergeNutrition(
+    remoteRaw.nutrition,
+    localRaw.nutrition,
+    deletedNutritionEntries,
+    remoteRaw.updatedAt,
+    localRaw.updatedAt
   );
   const calibration = mergeRecordFields<ScanCalibration>(
     remote.calibration ?? {},
@@ -553,6 +650,7 @@ export function mergeProfiles(
     workouts,
     regional,
     regionalHistory,
+    nutrition,
     scans,
     goals,
     labReports,
