@@ -398,7 +398,7 @@ fun BodyScreen(
                         )
                         Text(
                             text = when (hcStatus) {
-                                HealthConnectStatus.AVAILABLE -> "Two-way sync: weight, HR, BP, body fat & steps"
+                                HealthConnectStatus.AVAILABLE -> "Two-way sync: weight, HR, BP, sleep, body fat & steps"
                                 HealthConnectStatus.UPDATE_REQUIRED -> "Update Health Connect in Play Store"
                                 HealthConnectStatus.UNAVAILABLE -> "Install Health Connect to sync wearables"
                             },
@@ -415,7 +415,10 @@ fun BodyScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     onClick = {
                         scope.launch {
-                            if (HealthConnectManager.hasAnyPermission(context)) {
+                            val granted = HealthConnectManager.getGrantedPermissions(context)
+                            if (HealthConnectManager.TYPE_SLEEP.let { granted.contains(androidx.health.connect.client.permission.HealthPermission.getReadPermission(androidx.health.connect.client.records.SleepSessionRecord::class)) } &&
+                                HealthConnectManager.hasAnyPermission(context)
+                            ) {
                                 viewModel.syncFromHealthConnect()
                             } else {
                                 hcPermissionLauncher.launch(HealthConnectManager.permissions)

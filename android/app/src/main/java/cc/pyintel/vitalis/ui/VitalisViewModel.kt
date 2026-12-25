@@ -1525,24 +1525,62 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
-            val latestRegDate = listOfNotNull(snap.bpDate, snap.bodyFatDate, if (snap.todaySteps != null) today else null).maxOrNull()
-            if (snap.todaySteps != null || snap.bodyFatPct != null || snap.systolicBp != null || snap.diastolicBp != null) {
+            val latestRegDate = listOfNotNull(
+                snap.bpDate,
+                snap.bodyFatDate,
+                snap.sleepDate,
+                if (snap.todaySteps != null) today else null,
+            ).maxOrNull()
+            if (snap.todaySteps != null || snap.bodyFatPct != null || snap.systolicBp != null || snap.diastolicBp != null || snap.sleepHours != null || snap.sleepHistory.isNotEmpty()) {
                 val reg = _profile.value.regional
+                val existingSleepByDate = _profile.value.regionalHistory
+                    .filter { it.values.sleepHours != null }
+                    .associate { it.recordedAt.take(10) to it.values.sleepHours }
+                val newSleepEntries = snap.sleepHistory.filter { (date, hrs) ->
+                    existingSleepByDate[date] != hrs
+                }
                 val changed = (snap.todaySteps != null && snap.todaySteps != reg.dailySteps) ||
                     (snap.bodyFatPct != null && snap.bodyFatPct != reg.bodyFatPct) ||
                     (snap.systolicBp != null && snap.systolicBp != reg.systolicBp) ||
-                    (snap.diastolicBp != null && snap.diastolicBp != reg.diastolicBp)
+                    (snap.diastolicBp != null && snap.diastolicBp != reg.diastolicBp) ||
+                    (snap.sleepHours != null && snap.sleepHours != reg.sleepHours) ||
+                    newSleepEntries.isNotEmpty()
                 if (changed) {
+                    val delta = RegionalBiometrics(
+                        dailySteps = snap.todaySteps.takeIf { it != null && it != reg.dailySteps },
+                        bodyFatPct = snap.bodyFatPct.takeIf { it != null && it != reg.bodyFatPct },
+                        systolicBp = snap.systolicBp.takeIf { it != null && it != reg.systolicBp },
+                        diastolicBp = snap.diastolicBp.takeIf { it != null && it != reg.diastolicBp },
+                    )
                     updateProfile(
                         { current ->
+                            val additions = mutableListOf<RegionalBiometricsEntry>()
+                            if (delta.hasAnyMetric()) {
+                                additions += RegionalBiometricsEntry(
+                                    id = UUID.randomUUID().toString(),
+                                    recordedAt = latestRegDate ?: Instant.now().toString(),
+                                    source = HEALTH_CONNECT_NOTE,
+                                    values = delta,
+                                )
+                            }
+                            newSleepEntries.forEach { (date, hrs) ->
+                                additions += RegionalBiometricsEntry(
+                                    id = UUID.randomUUID().toString(),
+                                    recordedAt = date,
+                                    source = HEALTH_CONNECT_NOTE,
+                                    values = RegionalBiometrics(sleepHours = hrs),
+                                )
+                            }
                             current.copy(
                                 regional = current.regional.copy(
                                     dailySteps = snap.todaySteps ?: current.regional.dailySteps,
                                     bodyFatPct = snap.bodyFatPct ?: current.regional.bodyFatPct,
                                     systolicBp = snap.systolicBp ?: current.regional.systolicBp,
                                     diastolicBp = snap.diastolicBp ?: current.regional.diastolicBp,
+                                    sleepHours = snap.sleepHours ?: current.regional.sleepHours,
                                     updatedAt = latestRegDate ?: current.regional.updatedAt ?: today,
                                 ),
+                                regionalHistory = current.regionalHistory + additions,
                             )
                         },
                         "Health Connect synced",

@@ -9,6 +9,7 @@ import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeightRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RestingHeartRateRecord
+import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.Metadata
@@ -37,6 +38,9 @@ data class HealthConnectSnapshot(
     val diastolicBp: Int? = null,
     val bpDate: String? = null,
     val todaySteps: Int? = null,
+    val sleepHours: Double? = null,
+    val sleepDate: String? = null,
+    val sleepHistory: Map<String, Double> = emptyMap(),
     val grantedReadTypes: Set<String> = emptySet(),
     val grantedWriteTypes: Set<String> = emptySet(),
 )
@@ -55,6 +59,7 @@ object HealthConnectManager {
     const val TYPE_BODY_FAT = "bodyFat"
     const val TYPE_BLOOD_PRESSURE = "bloodPressure"
     const val TYPE_STEPS = "steps"
+    const val TYPE_SLEEP = "sleep"
 
     val permissions: Set<String> = setOf(
         HealthPermission.getReadPermission(WeightRecord::class),
@@ -64,6 +69,7 @@ object HealthConnectManager {
         HealthPermission.getReadPermission(BodyFatRecord::class),
         HealthPermission.getReadPermission(BloodPressureRecord::class),
         HealthPermission.getReadPermission(StepsRecord::class),
+        HealthPermission.getReadPermission(SleepSessionRecord::class),
         HealthPermission.getWritePermission(WeightRecord::class),
         HealthPermission.getWritePermission(HeightRecord::class),
         HealthPermission.getWritePermission(BodyFatRecord::class),
@@ -102,6 +108,7 @@ object HealthConnectManager {
         if (HealthPermission.getReadPermission(BodyFatRecord::class) in granted) add(TYPE_BODY_FAT)
         if (HealthPermission.getReadPermission(BloodPressureRecord::class) in granted) add(TYPE_BLOOD_PRESSURE)
         if (HealthPermission.getReadPermission(StepsRecord::class) in granted) add(TYPE_STEPS)
+        if (HealthPermission.getReadPermission(SleepSessionRecord::class) in granted) add(TYPE_SLEEP)
     }
 
     private fun extractWriteTypes(granted: Set<String>): Set<String> = buildSet {
@@ -240,6 +247,42 @@ object HealthConnectManager {
             null
         }
 
+        // Read the past 7 nights of sleep (summing sessions ending on each wake date).
+        var sleepHours: Double? = null
+        var sleepDate: String? = null
+        val sleepHistory = linkedMapOf<String, Double>()
+        if (TYPE_SLEEP in readTypes) {
+            runCatching {
+                val sessions = client.readRecords(
+                    ReadRecordsRequest(
+                        recordType = SleepSessionRecord::class,
+                        timeRangeFilter = TimeRangeFilter.between(now.minus(7, ChronoUnit.DAYS), now),
+                        ascendingOrder = false,
+                        pageSize = 50,
+                    ),
+                ).records
+                if (sessions.isNotEmpty()) {
+                    val byWakeDate = sessions.groupBy { it.endTime.toLocalIsoDate() }
+                    byWakeDate.keys.sorted().forEach { date ->
+                        val totalMinutes = byWakeDate[date].orEmpty().sumOf { session ->
+                            java.time.Duration.between(session.startTime, session.endTime)
+                                .toMinutes()
+                                .coerceAtLeast(0L)
+                        }
+                        if (totalMinutes > 0L) {
+                            val hrs = kotlin.math.round((totalMinutes / 60.0) * 10.0) / 10.0
+                            sleepHistory[date] = hrs
+                        }
+                    }
+                    val latestWakeDate = sleepHistory.keys.maxOrNull()
+                    if (latestWakeDate != null) {
+                        sleepHours = sleepHistory[latestWakeDate]
+                        sleepDate = latestWakeDate
+                    }
+                }
+            }
+        }
+
         return HealthConnectSnapshot(
             weightKg = weightRecord?.weight?.inKilograms,
             weightDate = weightRecord?.time?.toLocalIsoDate(),
@@ -253,6 +296,9 @@ object HealthConnectManager {
             diastolicBp = bpRecord?.diastolic?.inMillimetersOfMercury?.toInt(),
             bpDate = bpRecord?.time?.toLocalIsoDate(),
             todaySteps = steps,
+            sleepHours = sleepHours,
+            sleepDate = sleepDate,
+            sleepHistory = sleepHistory,
             grantedReadTypes = readTypes,
             grantedWriteTypes = writeTypes,
         )

@@ -119,4 +119,27 @@ class VitalisMathTest {
         assertTrue(json.contains("8867-4"))
         assertTrue(json.contains("8280-0"))
     }
+
+    @Test
+    fun weeklySleepReportComputesDebtAndDedupesPerDay() {
+        val entries = listOf(
+            RegionalBiometricsEntry("s1", "2027-01-01T08:00:00Z", "HC", RegionalBiometrics(sleepHours = 6.0)),
+            RegionalBiometricsEntry("s2", "2027-01-01T12:00:00Z", "HC", RegionalBiometrics(sleepHours = 6.5)),
+            RegionalBiometricsEntry("s3", "2027-01-02", "HC", RegionalBiometrics(sleepHours = 7.0)),
+            RegionalBiometricsEntry("s4", "2027-01-03", "HC", RegionalBiometrics(sleepHours = 8.5)),
+            RegionalBiometricsEntry("s5", "2027-01-04", "HC", RegionalBiometrics(sleepHours = 6.0)),
+        )
+        val report = VitalisMath.computeWeeklySleepReport(
+            entries = entries,
+            targetHoursPerNight = 8.0,
+            endDate = LocalDate.of(2027, 1, 7),
+        )
+        assertEquals(7, report.days.size)
+        assertEquals(4, report.nightsLogged)
+        assertEquals(28.0, report.totalHours, 0.01)
+        assertEquals(7.0, report.avgHours!!, 0.01)
+        assertEquals(4.0, report.deficitHours, 0.01) // 4 * 8 - 28 = +4.0h debt
+        assertEquals(8.5, report.bestNightHours!!, 0.01)
+        assertEquals(6.0, report.worstNightHours!!, 0.01)
+    }
 }

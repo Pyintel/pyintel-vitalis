@@ -287,6 +287,74 @@ object VitalisMath {
         return TrendResult(series, slope, totalDelta)
     }
 
+    data class SleepDayBar(
+        val date: String,
+        val dayLabel: String,
+        val hours: Double?,
+    )
+
+    data class WeeklySleepReport(
+        val days: List<SleepDayBar>,
+        val targetHoursPerNight: Double,
+        val nightsLogged: Int,
+        val totalHours: Double,
+        val avgHours: Double?,
+        /** Positive = sleep debt (hours behind target). Negative = surplus (hours ahead). */
+        val deficitHours: Double,
+        val bestNightHours: Double?,
+        val worstNightHours: Double?,
+    )
+
+    /**
+     * Computes a rolling 7-day sleep report & sleep debt from regional history entries.
+     * Takes the latest reading per local date so repeated syncs never double-count.
+     */
+    fun computeWeeklySleepReport(
+        entries: List<RegionalBiometricsEntry>,
+        targetHoursPerNight: Double = 8.0,
+        endDate: LocalDate = LocalDate.now(),
+        windowDays: Int = 7,
+    ): WeeklySleepReport {
+        val byDate = linkedMapOf<LocalDate, Pair<Long, Double>>()
+        for (e in entries) {
+            val hrs = e.values.sleepHours ?: continue
+            if (!hrs.isFinite() || hrs <= 0.0 || hrs > 24.0) continue
+            val d = parseLocalDateOrNull(e.recordedAt) ?: continue
+            val ts = parseEpochMillisOrNull(e.recordedAt)
+                ?: d.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val prev = byDate[d]
+            if (prev == null || ts >= prev.first) {
+                byDate[d] = ts to hrs
+            }
+        }
+
+        val startDate = endDate.minusDays((max(1, windowDays) - 1).toLong())
+        val bars = mutableListOf<SleepDayBar>()
+        val logged = mutableListOf<Double>()
+        var cursor = startDate
+        while (!cursor.isAfter(endDate)) {
+            val hrs = byDate[cursor]?.second?.let { roundTo(it, 1) }
+            val label = cursor.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
+            bars += SleepDayBar(date = cursor.toString(), dayLabel = label, hours = hrs)
+            if (hrs != null) logged += hrs
+            cursor = cursor.plusDays(1)
+        }
+
+        val total = roundTo(logged.sum(), 1)
+        val avg = if (logged.isNotEmpty()) roundTo(total / logged.size, 1) else null
+        val deficit = roundTo((logged.size * targetHoursPerNight) - total, 1)
+        return WeeklySleepReport(
+            days = bars,
+            targetHoursPerNight = targetHoursPerNight,
+            nightsLogged = logged.size,
+            totalHours = total,
+            avgHours = avg,
+            deficitHours = deficit,
+            bestNightHours = logged.maxOrNull(),
+            worstNightHours = logged.minOrNull(),
+        )
+    }
+
     fun daysBetweenIso(a: String, b: String): Long {
         val da = parseLocalDateOrNull(a) ?: return 0L
         val db = parseLocalDateOrNull(b) ?: return 0L
