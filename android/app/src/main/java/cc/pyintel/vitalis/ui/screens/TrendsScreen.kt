@@ -1,5 +1,6 @@
 package cc.pyintel.vitalis.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +34,8 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -64,6 +67,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -135,6 +139,7 @@ fun TrendsScreen(
     contentPadding: PaddingValues = PaddingValues(),
 ) {
     val profile by viewModel.profile.collectAsState()
+    val context = LocalContext.current
     val isImp = profile.unitSystem == UnitSystem.IMPERIAL
     val wtUnit = if (isImp) "lb" else "kg"
     val lenUnit = if (isImp) "in" else "cm"
@@ -266,6 +271,55 @@ fun TrendsScreen(
         VitalisMath.computeWeeklySleepReport(profile.regionalHistory)
     }
 
+    val bpSummary = remember(profile.regionalHistory) {
+        VitalisMath.computeBpSummary(profile.regionalHistory)
+    }
+
+    val sleepCorrelation = remember(profile.regionalHistory, profile.measurements) {
+        VitalisMath.computeSleepVitalsCorrelation(profile.regionalHistory, profile.measurements)
+    }
+
+    fun shareDoctorSummary() {
+        val latestM = profile.measurements.lastOrNull()
+        val wtStr = latestM?.let {
+            if (isImp) "${VitalisMath.kgToLbs(it.weightKg).formatUs(1)} lb" else "${it.weightKg.formatUs(1)} kg"
+        } ?: "--"
+        val flagged = profile.labReports
+            .flatMap { it.markers }
+            .filter { it.flag == "low" || it.flag == "high" }
+            .distinctBy { it.canonicalKey }
+        val text = buildString {
+            appendLine("PyIntel Vitalis — Health Summary (${LocalDate.now()})")
+            appendLine()
+            appendLine("Body: Weight $wtStr · BMI ${latestM?.bmi?.formatUs(1) ?: "--"} · Resting HR ${latestM?.restingHrBpm ?: "--"} bpm")
+            if (bpSummary != null) {
+                appendLine("Blood Pressure (${bpSummary.totalReadings} readings): Avg ${bpSummary.avgSystolic}/${bpSummary.avgDiastolic} mmHg (${bpSummary.category})")
+                if (bpSummary.morningAvgSystolic != null && bpSummary.morningAvgDiastolic != null) {
+                    appendLine("  • Morning (4–12h): ${bpSummary.morningAvgSystolic}/${bpSummary.morningAvgDiastolic} mmHg (n=${bpSummary.morningCount})")
+                }
+                if (bpSummary.eveningAvgSystolic != null && bpSummary.eveningAvgDiastolic != null) {
+                    appendLine("  • Evening (17–24h): ${bpSummary.eveningAvgSystolic}/${bpSummary.eveningAvgDiastolic} mmHg (n=${bpSummary.eveningCount})")
+                }
+            }
+            if (weeklySleep.nightsLogged > 0) {
+                val debt = if (weeklySleep.deficitHours > 0) "-${weeklySleep.deficitHours.formatUs(1)}h debt" else "+${abs(weeklySleep.deficitHours).formatUs(1)}h surplus"
+                appendLine("Weekly Sleep (${weeklySleep.nightsLogged}/7 nights): Avg ${weeklySleep.avgHours?.formatUs(1) ?: "--"}h · $debt")
+            }
+            if (flagged.isNotEmpty()) {
+                appendLine("Flagged Lab Markers:")
+                flagged.take(10).forEach { m ->
+                    appendLine("  • ${m.name}: ${m.valueText ?: m.value?.toString() ?: "--"} ${m.unit} (${m.flag.uppercase()})")
+                }
+            }
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Vitalis Health Summary (${LocalDate.now()})")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share Doctor Summary"))
+    }
+
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
     LazyColumn(
@@ -286,7 +340,35 @@ fun TrendsScreen(
                     letterSpacing = 1.2.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text("Trends & Velocity", style = MaterialTheme.typography.headlineMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Trends & Velocity", style = MaterialTheme.typography.headlineMedium)
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = cardBorder,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = ::shareDoctorSummary),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Share,
+                                contentDescription = "Share doctor summary",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text("Summary", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
 
                 // Sleek scrollable metric pill strip (all 13 metrics matching web)
                 Row(
@@ -765,9 +847,19 @@ fun TrendsScreen(
             }
         }
 
+        if (bpSummary != null) {
+            item {
+                BpInsightsCard(summary = bpSummary, cardBorder = cardBorder)
+            }
+        }
+
         if (metric == TrendMetric.SLEEP || weeklySleep.nightsLogged > 0) {
             item {
-                WeeklySleepReportCard(report = weeklySleep, cardBorder = cardBorder)
+                WeeklySleepReportCard(
+                    report = weeklySleep,
+                    correlation = sleepCorrelation,
+                    cardBorder = cardBorder,
+                )
             }
         }
 
@@ -937,12 +1029,37 @@ fun TrendsScreen(
                             }
                         }
                         if (summaryParts.isNotEmpty()) {
-                            Text(
-                                summaryParts.joinToString(" · "),
-                                fontFamily = VitalisMono,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    summaryParts.joinToString(" · "),
+                                    fontFamily = VitalisMono,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                val sBp = entry.values.systolicBp
+                                val dBp = entry.values.diastolicBp
+                                if (sBp != null && dBp != null) {
+                                    val cat = VitalisMath.classifyBloodPressure(sBp, dBp)
+                                    val isHigh = cat != "Normal"
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (isHigh) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                    ) {
+                                        Text(
+                                            cat,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isHigh) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -999,8 +1116,97 @@ fun TrendsScreen(
 }
 
 @Composable
+private fun BpInsightsCard(
+    summary: VitalisMath.BpSummary,
+    cardBorder: BorderStroke,
+) {
+    val isNormal = summary.category == "Normal"
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = cardBorder,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(
+                        Icons.Rounded.Favorite,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column {
+                        Text("Blood Pressure Insights", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${summary.totalReadings} reading${if (summary.totalReadings == 1) "" else "s"} · Avg ${summary.avgSystolic}/${summary.avgDiastolic} mmHg",
+                            fontFamily = VitalisMono,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (isNormal) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
+                ) {
+                    Text(
+                        summary.category,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isNormal) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            if (summary.morningAvgSystolic != null || summary.eveningAvgSystolic != null) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("Morning (4–12h)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                if (summary.morningAvgSystolic != null && summary.morningAvgDiastolic != null)
+                                    "${summary.morningAvgSystolic}/${summary.morningAvgDiastolic}"
+                                else "--",
+                                fontFamily = VitalisMono,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("Evening (17–24h)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                if (summary.eveningAvgSystolic != null && summary.eveningAvgDiastolic != null)
+                                    "${summary.eveningAvgSystolic}/${summary.eveningAvgDiastolic}"
+                                else "--",
+                                fontFamily = VitalisMono,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun WeeklySleepReportCard(
     report: VitalisMath.WeeklySleepReport,
+    correlation: VitalisMath.SleepVitalsCorrelation?,
     cardBorder: BorderStroke,
 ) {
     val isDebt = report.deficitHours > 0.0
@@ -1136,6 +1342,28 @@ private fun WeeklySleepReportCard(
                         fontFamily = VitalisMono,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (correlation != null) {
+                val insight = buildList {
+                    if (correlation.shortSleepAvgSys != null && correlation.goodSleepAvgSys != null) {
+                        val diff = correlation.shortSleepAvgSys - correlation.goodSleepAvgSys
+                        val sign = if (diff >= 0) "+" else ""
+                        add("BP ${sign}${diff} mmHg")
+                    }
+                    if (correlation.shortSleepAvgHr != null && correlation.goodSleepAvgHr != null) {
+                        val diff = correlation.shortSleepAvgHr - correlation.goodSleepAvgHr
+                        val sign = if (diff >= 0) "+" else ""
+                        add("HR ${sign}${diff} bpm")
+                    }
+                }.joinToString(" · ")
+                if (insight.isNotEmpty()) {
+                    Text(
+                        "Under 7h sleep vs 7h+: $insight (${correlation.pairedNights} paired days)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
                     )
                 }
             }

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
@@ -108,6 +109,7 @@ import cc.pyintel.vitalis.ui.components.LogCheckInSheet
 import cc.pyintel.vitalis.ui.components.isAnimatorScaleEnabled
 import cc.pyintel.vitalis.ui.screens.BodyScreen
 import cc.pyintel.vitalis.ui.screens.GymScreen
+import cc.pyintel.vitalis.ui.screens.NutritionScreen
 import cc.pyintel.vitalis.ui.screens.ScanScreen
 import cc.pyintel.vitalis.ui.screens.SignInScreen
 import cc.pyintel.vitalis.ui.screens.ToolsScreen
@@ -117,6 +119,7 @@ private enum class VitalisTab(val route: String, val label: String, val icon: Im
     BODY("body", "Body", Icons.Rounded.AccessibilityNew),
     SCAN("scan", "Scan", Icons.Rounded.CenterFocusStrong),
     GYM("gym", "Gym", Icons.Rounded.FitnessCenter),
+    FOOD("food", "Food", Icons.Rounded.Restaurant),
     TRENDS("trends", "Trends", Icons.AutoMirrored.Rounded.ShowChart),
     TOOLS("tools", "Tools", Icons.Rounded.Tune),
 }
@@ -172,7 +175,7 @@ fun VitalisApp(
             text = {
                 Text(
                     "PyIntel Vitalis uses Health Connect to read and write weight, height, resting heart rate, " +
-                        "heart rate, body fat percentage, blood pressure, and daily steps so your vitals stay in sync " +
+                        "heart rate, body fat percentage, blood pressure, sleep duration, and daily steps so your vitals stay in sync " +
                         "with your wearables and smart scale. Your health records are never sold or shared with advertisers.",
                 )
             },
@@ -280,6 +283,12 @@ fun VitalisApp(
                 }
                 composable(VitalisTab.GYM.route) {
                     GymScreen(
+                        viewModel = viewModel,
+                        contentPadding = screenContentPadding,
+                    )
+                }
+                composable(VitalisTab.FOOD.route) {
+                    NutritionScreen(
                         viewModel = viewModel,
                         contentPadding = screenContentPadding,
                     )

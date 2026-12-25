@@ -355,6 +355,125 @@ object VitalisMath {
         )
     }
 
+    fun classifyBloodPressure(systolic: Int, diastolic: Int): String = when {
+        systolic >= 180 || diastolic >= 120 -> "Crisis"
+        systolic >= 140 || diastolic >= 90 -> "Stage 2"
+        systolic >= 130 || diastolic >= 80 -> "Stage 1"
+        systolic >= 120 && diastolic < 80 -> "Elevated"
+        else -> "Normal"
+    }
+
+    data class BpSummary(
+        val totalReadings: Int,
+        val avgSystolic: Int,
+        val avgDiastolic: Int,
+        val category: String,
+        val morningAvgSystolic: Int?,
+        val morningAvgDiastolic: Int?,
+        val morningCount: Int,
+        val eveningAvgSystolic: Int?,
+        val eveningAvgDiastolic: Int?,
+        val eveningCount: Int,
+    )
+
+    fun computeBpSummary(entries: List<RegionalBiometricsEntry>): BpSummary? {
+        val bpEntries = entries.filter { it.values.systolicBp != null && it.values.diastolicBp != null }
+        if (bpEntries.isEmpty()) return null
+
+        val avgSys = bpEntries.map { it.values.systolicBp!! }.average().toInt()
+        val avgDia = bpEntries.map { it.values.diastolicBp!! }.average().toInt()
+
+        val morning = mutableListOf<Pair<Int, Int>>()
+        val evening = mutableListOf<Pair<Int, Int>>()
+        for (e in bpEntries) {
+            val pair = e.values.systolicBp!! to e.values.diastolicBp!!
+            val hour = if (hasTimeComponent(e.recordedAt)) {
+                parseEpochMillisOrNull(e.recordedAt)?.let {
+                    Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).hour
+                }
+            } else {
+                null
+            }
+            when (hour) {
+                in 4..11 -> morning += pair
+                in 17..23 -> evening += pair
+            }
+        }
+
+        return BpSummary(
+            totalReadings = bpEntries.size,
+            avgSystolic = avgSys,
+            avgDiastolic = avgDia,
+            category = classifyBloodPressure(avgSys, avgDia),
+            morningAvgSystolic = if (morning.isNotEmpty()) morning.map { it.first }.average().toInt() else null,
+            morningAvgDiastolic = if (morning.isNotEmpty()) morning.map { it.second }.average().toInt() else null,
+            morningCount = morning.size,
+            eveningAvgSystolic = if (evening.isNotEmpty()) evening.map { it.first }.average().toInt() else null,
+            eveningAvgDiastolic = if (evening.isNotEmpty()) evening.map { it.second }.average().toInt() else null,
+            eveningCount = evening.size,
+        )
+    }
+
+    data class SleepVitalsCorrelation(
+        val shortSleepAvgHr: Int?,
+        val goodSleepAvgHr: Int?,
+        val shortSleepAvgSys: Int?,
+        val goodSleepAvgSys: Int?,
+        val pairedNights: Int,
+    )
+
+    /**
+     * Compares average resting HR / systolic BP on short sleep nights (< 7h) vs. good sleep nights (>= 7h).
+     */
+    fun computeSleepVitalsCorrelation(
+        regionalHistory: List<RegionalBiometricsEntry>,
+        measurements: List<BodyMeasurement>,
+    ): SleepVitalsCorrelation? {
+        val sleepByDate = linkedMapOf<LocalDate, Double>()
+        val sysByDate = linkedMapOf<LocalDate, MutableList<Int>>()
+        for (e in regionalHistory) {
+            val d = parseLocalDateOrNull(e.recordedAt) ?: continue
+            e.values.sleepHours?.let { if (it > 0.0 && it <= 24.0) sleepByDate[d] = it }
+            e.values.systolicBp?.let { sysByDate.getOrPut(d) { mutableListOf() }.add(it) }
+        }
+        val hrByDate = linkedMapOf<LocalDate, MutableList<Int>>()
+        for (m in measurements) {
+            val d = parseLocalDateOrNull(m.recordedAt) ?: continue
+            m.restingHrBpm?.let { hrByDate.getOrPut(d) { mutableListOf() }.add(it) }
+        }
+
+        val shortHr = mutableListOf<Int>()
+        val goodHr = mutableListOf<Int>()
+        val shortSys = mutableListOf<Int>()
+        val goodSys = mutableListOf<Int>()
+        var paired = 0
+        for ((d, hrs) in sleepByDate) {
+            val hList = hrByDate[d]
+            val sList = sysByDate[d]
+            if (hList == null && sList == null) continue
+            paired += 1
+            val isShort = hrs < 7.0
+            if (hList != null) {
+                val avg = hList.average().toInt()
+                if (isShort) shortHr += avg else goodHr += avg
+            }
+            if (sList != null) {
+                val avg = sList.average().toInt()
+                if (isShort) shortSys += avg else goodSys += avg
+            }
+        }
+        val hasHrPair = shortHr.isNotEmpty() && goodHr.isNotEmpty()
+        val hasSysPair = shortSys.isNotEmpty() && goodSys.isNotEmpty()
+        if (!hasHrPair && !hasSysPair) return null
+        return SleepVitalsCorrelation(
+            shortSleepAvgHr = if (hasHrPair) shortHr.average().toInt() else null,
+            goodSleepAvgHr = if (hasHrPair) goodHr.average().toInt() else null,
+            shortSleepAvgSys = if (hasSysPair) shortSys.average().toInt() else null,
+            goodSleepAvgSys = if (hasSysPair) goodSys.average().toInt() else null,
+            pairedNights = paired,
+        )
+    }
+
     fun daysBetweenIso(a: String, b: String): Long {
         val da = parseLocalDateOrNull(a) ?: return 0L
         val db = parseLocalDateOrNull(b) ?: return 0L

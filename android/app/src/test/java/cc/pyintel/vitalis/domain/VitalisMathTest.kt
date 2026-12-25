@@ -142,4 +142,46 @@ class VitalisMathTest {
         assertEquals(8.5, report.bestNightHours!!, 0.01)
         assertEquals(6.0, report.worstNightHours!!, 0.01)
     }
+
+    @Test
+    fun bloodPressureClassificationAndSummary() {
+        assertEquals("Normal", VitalisMath.classifyBloodPressure(118, 76))
+        assertEquals("Elevated", VitalisMath.classifyBloodPressure(124, 78))
+        assertEquals("Stage 1", VitalisMath.classifyBloodPressure(132, 82))
+        assertEquals("Stage 2", VitalisMath.classifyBloodPressure(142, 92))
+        assertEquals("Crisis", VitalisMath.classifyBloodPressure(185, 110))
+
+        val summary = VitalisMath.computeBpSummary(
+            listOf(
+                RegionalBiometricsEntry("b1", "2027-01-01T08:00", "Manual", RegionalBiometrics(systolicBp = 120, diastolicBp = 80)),
+                RegionalBiometricsEntry("b2", "2027-01-01T20:00", "Manual", RegionalBiometrics(systolicBp = 134, diastolicBp = 84)),
+            ),
+        )
+        assertNotNull(summary)
+        assertEquals(2, summary!!.totalReadings)
+        assertEquals(127, summary.avgSystolic)
+        assertEquals(82, summary.avgDiastolic)
+        assertEquals("Stage 1", summary.category)
+        assertEquals(120, summary.morningAvgSystolic)
+        assertEquals(134, summary.eveningAvgSystolic)
+    }
+
+    @Test
+    fun sleepVitalsCorrelationPairsShortVsGoodNights() {
+        val corr = VitalisMath.computeSleepVitalsCorrelation(
+            regionalHistory = listOf(
+                RegionalBiometricsEntry("s1", "2027-01-01", "HC", RegionalBiometrics(sleepHours = 5.5, systolicBp = 134)),
+                RegionalBiometricsEntry("s2", "2027-01-02", "HC", RegionalBiometrics(sleepHours = 8.0, systolicBp = 122)),
+            ),
+            measurements = listOf(
+                BodyMeasurement("m1", "2027-01-01", 80.0, 180.0, 24.7, restingHrBpm = 72),
+                BodyMeasurement("m2", "2027-01-02", 80.0, 180.0, 24.7, restingHrBpm = 64),
+            ),
+        )
+        assertNotNull(corr)
+        assertEquals(72, corr!!.shortSleepAvgHr)
+        assertEquals(64, corr.goodSleepAvgHr)
+        assertEquals(134, corr.shortSleepAvgSys)
+        assertEquals(122, corr.goodSleepAvgSys)
+    }
 }

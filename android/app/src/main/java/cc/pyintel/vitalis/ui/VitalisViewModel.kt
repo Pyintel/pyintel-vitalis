@@ -1489,6 +1489,83 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
         })
     }
 
+    fun addFoodEntry(
+        date: String,
+        meal: String,
+        name: String,
+        calories: Double,
+        proteinG: Double,
+        carbsG: Double,
+        fatG: Double,
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty() || calories < 0.0) return
+        val nowIso = Instant.now().toString()
+        val entry = cc.pyintel.vitalis.domain.FoodEntry(
+            id = UUID.randomUUID().toString(),
+            date = date,
+            meal = meal,
+            name = cleanName,
+            calories = round(calories * 10.0) / 10.0,
+            proteinG = round(proteinG.coerceAtLeast(0.0) * 10.0) / 10.0,
+            carbsG = round(carbsG.coerceAtLeast(0.0) * 10.0) / 10.0,
+            fatG = round(fatG.coerceAtLeast(0.0) * 10.0) / 10.0,
+            loggedAt = nowIso,
+        )
+        updateProfile(
+            { current ->
+                val curNut = current.nutrition ?: cc.pyintel.vitalis.domain.NutritionProfileState()
+                current.copy(
+                    nutrition = curNut.copy(
+                        entries = curNut.entries + entry,
+                        updatedAt = nowIso,
+                    ),
+                )
+            },
+            "Logged $cleanName",
+        )
+    }
+
+    fun deleteFoodEntry(id: String) {
+        val nowIso = Instant.now().toString()
+        updateProfile(
+            { current ->
+                val curNut = current.nutrition ?: return@updateProfile current
+                val deleted = (current.deletedIds.nutritionEntries + id).distinct().sorted()
+                current.copy(
+                    nutrition = curNut.copy(
+                        entries = curNut.entries.filterNot { it.id == id },
+                        updatedAt = nowIso,
+                    ),
+                    deletedIds = current.deletedIds.copy(nutritionEntries = deleted),
+                )
+            },
+            "Removed food entry",
+        )
+    }
+
+    fun quickAddWater(litersDelta: Double) {
+        val nowIso = Instant.now().toString()
+        updateProfile(
+            { current ->
+                val next = round(((current.regional.hydrationLiters ?: 0.0) + litersDelta) * 100.0) / 100.0
+                current.copy(
+                    regional = current.regional.copy(
+                        hydrationLiters = next,
+                        updatedAt = nowIso,
+                    ),
+                    regionalHistory = current.regionalHistory + RegionalBiometricsEntry(
+                        id = UUID.randomUUID().toString(),
+                        recordedAt = nowIso,
+                        source = "Quick Log Water",
+                        values = RegionalBiometrics(hydrationLiters = next),
+                    ),
+                )
+            },
+            if (litersDelta < 0.24) "Added 8 oz water" else "Added 250 ml water",
+        )
+    }
+
     fun syncFromHealthConnect() {
         viewModelScope.launch {
             val ctx = getApplication<Application>().applicationContext
