@@ -1,7 +1,9 @@
 package cc.pyintel.vitalis.ui.screens
 
 import android.webkit.CookieManager
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,18 +28,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Biotech
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -48,6 +59,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -69,11 +81,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -227,11 +242,13 @@ fun ToolsScreen(
 ) {
     val context = LocalContext.current
     val profile by viewModel.profile.collectAsState()
+    val authSession by viewModel.authSession.collectAsState()
+    val syncStatus by viewModel.syncStatus.collectAsState()
     val isImp = profile.unitSystem == UnitSystem.IMPERIAL
     val wtUnit = if (isImp) "lb" else "kg"
     val lenUnit = if (isImp) "in" else "cm"
 
-    var tab by remember { mutableStateOf(ToolsTab.LABS) }
+    var selectedTab by remember { mutableStateOf<ToolsTab?>(null) }
     var todayDate by remember { mutableStateOf(LocalDate.now()) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -239,10 +256,10 @@ fun ToolsScreen(
     }
 
     LaunchedEffect(openLabsToken) {
-        if (openLabsToken > 0) tab = ToolsTab.LABS
+        if (openLabsToken > 0) selectedTab = ToolsTab.LABS
     }
     LaunchedEffect(openSettingsToken) {
-        if (openSettingsToken > 0) tab = ToolsTab.SETTINGS
+        if (openSettingsToken > 0) selectedTab = ToolsTab.SETTINGS
     }
 
     Column(
@@ -253,16 +270,266 @@ fun ToolsScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = contentPadding.calculateTopPadding() + 8.dp,
-                bottom = contentPadding.calculateBottomPadding() + 16.dp,
+                bottom = contentPadding.calculateBottomPadding() + 20.dp,
             ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("MODULAR SUITE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Tools & Settings", style = MaterialTheme.typography.headlineMedium)
+        val tab = selectedTab
+        if (tab == null) {
+            // Google Account–style Profile Header
+            val displayName = authSession?.name?.takeIf { it.isNotBlank() }
+                ?: authSession?.email?.substringBefore("@")?.replaceFirstChar { it.uppercase() }
+                ?: "Local Profile"
+            val emailLine = authSession?.email?.takeIf { it.isNotBlank() }
+                ?: if (authSession != null) authSession!!.sub else "Not signed in · Local only"
+            val initials = remember(authSession?.name, authSession?.email) {
+                val raw = authSession?.name?.trim().orEmpty()
+                when {
+                    raw.isNotEmpty() -> raw.split(Regex("\\s+"))
+                        .take(2)
+                        .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+                        .joinToString("")
+                    !authSession?.email.isNullOrBlank() -> authSession!!.email!!.first().uppercaseChar().toString()
+                    else -> ""
+                }
+            }
+            val syncLabel = when {
+                authSession == null -> "Local Only"
+                syncStatus == "syncing" -> "Syncing…"
+                syncStatus == "synced" -> "Synced"
+                syncStatus == "error" -> "Sync Error"
+                else -> "Connected"
+            }
+            val syncBadgeBg = when {
+                authSession == null -> MaterialTheme.colorScheme.surfaceVariant
+                syncStatus == "synced" -> MaterialTheme.colorScheme.secondaryContainer
+                syncStatus == "error" -> MaterialTheme.colorScheme.errorContainer
+                else -> MaterialTheme.colorScheme.primaryContainer
+            }
+            val syncBadgeFg = when {
+                authSession == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                syncStatus == "synced" -> MaterialTheme.colorScheme.onSecondaryContainer
+                syncStatus == "error" -> MaterialTheme.colorScheme.onErrorContainer
+                else -> MaterialTheme.colorScheme.onPrimaryContainer
+            }
 
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ToolsTab.entries.forEach { t ->
-                FilterChip(selected = tab == t, onClick = { tab = t }, label = { Text(t.label) })
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(88.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                                ),
+                            ),
+                        )
+                        .border(
+                            width = 2.dp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (initials.isNotEmpty()) {
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        Icon(
+                            Icons.Rounded.Person,
+                            contentDescription = "Profile",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(40.dp),
+                        )
+                    }
+                }
+
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = emailLine,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 2.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(syncBadgeBg)
+                            .clickable { selectedTab = ToolsTab.SETTINGS }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Cloud,
+                            contentDescription = null,
+                            tint = syncBadgeFg,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            syncLabel,
+                            fontFamily = VitalisMono,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = syncBadgeFg,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { selectedTab = ToolsTab.SETTINGS },
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            "Manage account",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+
+            // Compute concise subtitles for the hub rows
+            val flaggedCount = remember(profile.labReports) {
+                profile.labReports.flatMap { it.markers }
+                    .groupBy { it.canonicalKey }
+                    .values
+                    .count { list ->
+                        val last = list.lastOrNull()
+                        last?.flag == "low" || last?.flag == "high"
+                    }
+            }
+            val labsSubtitle = if (profile.labReports.isEmpty()) {
+                "No reports synced yet"
+            } else {
+                "${profile.labReports.size} report(s)" + if (flaggedCount > 0) " · $flaggedCount flagged" else " · All normal"
+            }
+            val todayLog = profile.habits.find { it.date == todayDate.toString() }
+            val habitsDone = listOfNotNull(
+                todayLog?.weighedIn?.takeIf { it },
+                todayLog?.trained?.takeIf { it },
+                todayLog?.scanned?.takeIf { it },
+                todayLog?.hydrated?.takeIf { it },
+                todayLog?.stepsHit?.takeIf { it },
+            ).size
+
+            ToolsHubGroup(
+                title = "Account & health records",
+                items = listOf(
+                    ToolsHubItem(
+                        icon = Icons.Rounded.Settings,
+                        title = "Settings & Sync",
+                        subtitle = "Units, theme, vault lock & cloud sync",
+                        onClick = { selectedTab = ToolsTab.SETTINGS },
+                    ),
+                    ToolsHubItem(
+                        icon = Icons.Rounded.Share,
+                        title = "FHIR R4 Export",
+                        subtitle = "${profile.measurements.size} check-ins · LOINC bundle",
+                        onClick = { selectedTab = ToolsTab.FHIR },
+                    ),
+                    ToolsHubItem(
+                        icon = Icons.Rounded.Biotech,
+                        title = "Lab Results",
+                        subtitle = labsSubtitle,
+                        badge = if (flaggedCount > 0) "$flaggedCount" else null,
+                        onClick = { selectedTab = ToolsTab.LABS },
+                    ),
+                ),
+            )
+
+            ToolsHubGroup(
+                title = "Body & training tools",
+                items = listOf(
+                    ToolsHubItem(
+                        icon = Icons.Rounded.Straighten,
+                        title = "Navy Body Fat %",
+                        subtitle = "Circumference BF% & normalized FFMI",
+                        onClick = { selectedTab = ToolsTab.NAVY },
+                    ),
+                    ToolsHubItem(
+                        icon = Icons.Rounded.PieChart,
+                        title = "TDEE & Macros",
+                        subtitle = "Calorie targets & protein split",
+                        onClick = { selectedTab = ToolsTab.MACROS },
+                    ),
+                    ToolsHubItem(
+                        icon = Icons.Rounded.FitnessCenter,
+                        title = "1RM Estimator",
+                        subtitle = "Epley max & percentage zones",
+                        onClick = { selectedTab = ToolsTab.STRENGTH },
+                    ),
+                    ToolsHubItem(
+                        icon = Icons.Rounded.CheckCircle,
+                        title = "Daily Habits",
+                        subtitle = "$habitsDone/5 completed today · 7-day grid",
+                        onClick = { selectedTab = ToolsTab.HABITS },
+                    ),
+                ),
+            )
+
+            Text(
+                text = "PyIntel Vitalis v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = VitalisMono,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+            )
+            return@Column
+        }
+
+        // Sub-screen header with clean back button to the Tools hub
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(onClick = { selectedTab = null }) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back to Tools",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+            Column {
+                Text(
+                    "TOOLS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    tab.label,
+                    style = MaterialTheme.typography.headlineMedium,
+                )
             }
         }
 
@@ -1911,6 +2178,112 @@ private fun StatBox(label: String, value: String, modifier: Modifier = Modifier)
     ) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, fontFamily = VitalisMono, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+private data class ToolsHubItem(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val badge: String? = null,
+    val onClick: () -> Unit,
+)
+
+@Composable
+private fun ToolsHubGroup(
+    title: String,
+    items: List<ToolsHubItem>,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 6.dp),
+        )
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                items.forEachIndexed { idx, item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = item.onClick)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = item.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!item.badge.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.errorContainer)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = item.badge,
+                                    fontFamily = VitalisMono,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    if (idx < items.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 70.dp, end = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

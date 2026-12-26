@@ -48,7 +48,9 @@ import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
@@ -57,9 +59,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -93,9 +98,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -147,6 +154,7 @@ fun VitalisApp(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showLogSheet by remember { mutableStateOf(false) }
+    var showProfileMenu by remember { mutableStateOf(false) }
     var openLabsToken by remember { mutableIntStateOf(0) }
     var openSettingsToken by remember { mutableIntStateOf(0) }
 
@@ -431,30 +439,48 @@ fun VitalisApp(
                                 )
                             }
                         }
+                        val headerInitials = remember(authSession?.name, authSession?.email) {
+                            val raw = authSession?.name?.trim().orEmpty()
+                            when {
+                                raw.isNotEmpty() -> raw.split(Regex("\\s+"))
+                                    .take(2)
+                                    .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+                                    .joinToString("")
+                                !authSession?.email.isNullOrBlank() -> authSession!!.email!!.first().uppercaseChar().toString()
+                                else -> ""
+                            }
+                        }
                         Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.78f else 0.85f),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             shadowElevation = if (isDark) 0.dp else 2.dp,
                             border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.22f),
+                                1.5.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
                             ),
                             modifier = Modifier
                                 .padding(end = 4.dp)
-                                .clip(RoundedCornerShape(50))
-                                .clickable {
-                                    viewModel.setUnitSystem(
-                                        if (profile.unitSystem == UnitSystem.IMPERIAL) UnitSystem.METRIC else UnitSystem.IMPERIAL,
-                                    )
-                                },
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable { showProfileMenu = true },
                         ) {
-                            Text(
-                                text = if (profile.unitSystem == UnitSystem.IMPERIAL) "lb · ft" else "kg · cm",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                if (headerInitials.isNotEmpty()) {
+                                    Text(
+                                        text = headerInitials,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Person,
+                                        contentDescription = "Account & units",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                         }
                         Surface(
                             shape = CircleShape,
@@ -517,6 +543,174 @@ fun VitalisApp(
                 viewModel.updateRegional(patch = patch, recordedAt = recordedAt)
             },
         )
+    }
+
+    if (showProfileMenu) {
+        val displayName = authSession?.name?.takeIf { it.isNotBlank() }
+            ?: authSession?.email?.substringBefore("@")?.replaceFirstChar { it.uppercase() }
+            ?: "Local Profile"
+        val emailLine = authSession?.email?.takeIf { it.isNotBlank() }
+            ?: if (authSession != null) authSession!!.sub else "Not signed in · Local only"
+        val initials = remember(authSession?.name, authSession?.email) {
+            val raw = authSession?.name?.trim().orEmpty()
+            when {
+                raw.isNotEmpty() -> raw.split(Regex("\\s+"))
+                    .take(2)
+                    .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+                    .joinToString("")
+                !authSession?.email.isNullOrBlank() -> authSession!!.email!!.first().uppercaseChar().toString()
+                else -> ""
+            }
+        }
+        Dialog(onDismissRequest = { showProfileMenu = false }) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .border(
+                                width = 1.5.dp,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                shape = CircleShape,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (initials.isNotEmpty()) {
+                            Text(
+                                text = initials,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(32.dp),
+                            )
+                        }
+                    }
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = emailLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showProfileMenu = false
+                            openSettingsToken += 1
+                            navigateTab(VitalisTab.TOOLS.route)
+                        },
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .size(16.dp),
+                        )
+                        Text("Manage account")
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Units",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = profile.unitSystem == UnitSystem.IMPERIAL,
+                                onClick = { viewModel.setUnitSystem(UnitSystem.IMPERIAL) },
+                                label = { Text("lb · ft") },
+                            )
+                            FilterChip(
+                                selected = profile.unitSystem == UnitSystem.METRIC,
+                                onClick = { viewModel.setUnitSystem(UnitSystem.METRIC) },
+                                label = { Text("kg · cm") },
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Theme",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        OutlinedButton(
+                            onClick = { viewModel.cycleTheme() },
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = themeIcon,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .padding(end = 6.dp)
+                                    .size(16.dp),
+                            )
+                            Text(
+                                when (profile.themeMode) {
+                                    ThemeMode.LIGHT -> "Light"
+                                    ThemeMode.DARK -> "Dark"
+                                    ThemeMode.AUTO -> "Auto"
+                                },
+                            )
+                        }
+                    }
+
+                    TextButton(
+                        onClick = { showProfileMenu = false },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Close")
+                    }
+                }
+            }
+        }
     }
 }
 
