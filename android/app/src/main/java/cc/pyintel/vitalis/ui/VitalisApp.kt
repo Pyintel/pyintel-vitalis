@@ -1,5 +1,7 @@
 package cc.pyintel.vitalis.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -110,6 +112,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import cc.pyintel.vitalis.BuildConfig
+import cc.pyintel.vitalis.data.remote.AppUpdateChecker
+import cc.pyintel.vitalis.data.remote.AppUpdateInfo
 import cc.pyintel.vitalis.domain.ThemeMode
 import cc.pyintel.vitalis.domain.UnitSystem
 import cc.pyintel.vitalis.ui.components.LogCheckInSheet
@@ -155,8 +160,17 @@ fun VitalisApp(
     val snackbarHostState = remember { SnackbarHostState() }
     var showLogSheet by remember { mutableStateOf(false) }
     var showProfileMenu by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
     var openLabsToken by remember { mutableIntStateOf(0) }
     var openSettingsToken by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        val update = AppUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+        if (update != null && update.tagName != dismissedUpdateTag) {
+            availableUpdate = update
+        }
+    }
 
     fun navigateTab(route: String) {
         navController.navigate(route) {
@@ -711,6 +725,48 @@ fun VitalisApp(
                 }
             }
         }
+    }
+
+    val pendingUpdate = availableUpdate
+    if (pendingUpdate != null) {
+        AlertDialog(
+            onDismissRequest = {
+                dismissedUpdateTag = pendingUpdate.tagName
+                availableUpdate = null
+            },
+            title = { Text("Update available") },
+            text = {
+                Text(
+                    "Vitalis v${pendingUpdate.version} is available (you have v${BuildConfig.VERSION_NAME}). " +
+                        "Would you like to download and upgrade now?",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        availableUpdate = null
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(pendingUpdate.apkUrl))
+                            context.startActivity(intent)
+                        }.onFailure {
+                            viewModel.showToast("Could not open download link")
+                        }
+                    },
+                ) {
+                    Text("Upgrade")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        dismissedUpdateTag = pendingUpdate.tagName
+                        availableUpdate = null
+                    },
+                ) {
+                    Text("Later")
+                }
+            },
+        )
     }
 }
 

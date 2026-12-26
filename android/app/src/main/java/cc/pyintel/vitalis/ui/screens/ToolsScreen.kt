@@ -1,5 +1,7 @@
 package cc.pyintel.vitalis.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import android.webkit.CookieManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -77,6 +80,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +100,8 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import cc.pyintel.vitalis.BuildConfig
+import cc.pyintel.vitalis.data.remote.AppUpdateChecker
+import cc.pyintel.vitalis.data.remote.AppUpdateInfo
 import cc.pyintel.vitalis.data.remote.VitalisApiClient
 import cc.pyintel.vitalis.domain.FhirExporter
 import cc.pyintel.vitalis.domain.LabMarkerResult
@@ -111,6 +117,7 @@ import cc.pyintel.vitalis.ui.components.formatSignedUs
 import cc.pyintel.vitalis.ui.components.formatUs
 import cc.pyintel.vitalis.ui.components.parseDecimalUs
 import cc.pyintel.vitalis.ui.theme.VitalisMono
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -250,6 +257,9 @@ fun ToolsScreen(
 
     var selectedTab by remember { mutableStateOf<ToolsTab?>(null) }
     var todayDate by remember { mutableStateOf(LocalDate.now()) }
+    val scope = rememberCoroutineScope()
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var manualUpdateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         todayDate = LocalDate.now()
@@ -461,6 +471,25 @@ fun ToolsScreen(
                         badge = if (flaggedCount > 0) "$flaggedCount" else null,
                         onClick = { selectedTab = ToolsTab.LABS },
                     ),
+                    ToolsHubItem(
+                        icon = Icons.Rounded.SystemUpdate,
+                        title = if (checkingUpdate) "Checking for updates…" else "Check for updates",
+                        subtitle = "Installed: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                        onClick = {
+                            if (!checkingUpdate) {
+                                checkingUpdate = true
+                                scope.launch {
+                                    val info = AppUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+                                    checkingUpdate = false
+                                    if (info != null) {
+                                        manualUpdateInfo = info
+                                    } else {
+                                        viewModel.showToast("You're up to date (v${BuildConfig.VERSION_NAME})")
+                                    }
+                                }
+                            }
+                        },
+                    ),
                 ),
             )
 
@@ -504,6 +533,40 @@ fun ToolsScreen(
                     .fillMaxWidth()
                     .padding(top = 6.dp),
             )
+
+            val foundUpdate = manualUpdateInfo
+            if (foundUpdate != null) {
+                AlertDialog(
+                    onDismissRequest = { manualUpdateInfo = null },
+                    title = { Text("Update available") },
+                    text = {
+                        Text(
+                            "Vitalis v${foundUpdate.version} is available (you have v${BuildConfig.VERSION_NAME}). " +
+                                "Would you like to download and upgrade now?",
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                manualUpdateInfo = null
+                                runCatching {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(foundUpdate.apkUrl))
+                                    context.startActivity(intent)
+                                }.onFailure {
+                                    viewModel.showToast("Could not open download link")
+                                }
+                            },
+                        ) {
+                            Text("Upgrade")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { manualUpdateInfo = null }) {
+                            Text("Later")
+                        }
+                    },
+                )
+            }
             return@Column
         }
 
