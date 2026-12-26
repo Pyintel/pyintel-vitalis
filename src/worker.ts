@@ -1,3 +1,9 @@
+import {
+  buildProtectedResourceMetadata,
+  buildWwwAuthenticateHeader,
+  handleMcpJsonRpcPayload,
+} from './mcp.ts';
+
 interface Fetcher {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
 }
@@ -94,6 +100,7 @@ const OAUTH_TTL_MS = 10 * 60 * 1000;
 const OIDC_CACHE_TTL_MS = 10 * 60 * 1000;
 const UPSTREAM_TIMEOUT_MS = 5000;
 const MAX_PROFILE_BYTES = 512 * 1024;
+const MAX_MCP_BODY_BYTES = 256 * 1024;
 const MAX_SCAN_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_SANITIZE_DEPTH = 24;
 const MAX_RATE_LIMIT_KEYS = 4096;
@@ -147,6 +154,7 @@ const RATE_LIMIT_RULES: Record<string, RateLimitRule> = {
   '/api/auth/mobile-start': { limit: 20, windowMs: 60_000 },
   '/api/scans/status': { limit: 60, windowMs: 60_000 },
   '/api/scans/:id/image': { limit: 60, windowMs: 60_000 },
+  '/mcp': { limit: 120, windowMs: 60_000 },
 };
 
 // Module-scoped caches (isolate lifetime)
@@ -709,7 +717,13 @@ export default {
       ? null
       : 'Register pyintel-vitalis in Casdoor (Redirect URI: https://vitalis.pyintel.cc/oauth/callback), then run wrangler secret put PYINTEL_CLIENT_ID and PYINTEL_CLIENT_SECRET.';
 
-    if (method === 'OPTIONS' && (pathname.startsWith('/api/') || pathname.startsWith('/oauth/'))) {
+    if (
+      method === 'OPTIONS' &&
+      (pathname.startsWith('/api/') ||
+        pathname.startsWith('/oauth/') ||
+        pathname === '/mcp' ||
+        pathname === '/.well-known/oauth-protected-resource')
+    ) {
       return applySecurityHeaders(
         new Response(null, { status: 204, headers: corsHeadersFor(request, env) })
       );
@@ -750,6 +764,122 @@ export default {
         headers.set('Cache-Control', 'public, max-age=3600');
         headers.set('Content-Length', String(obj.size));
         return new Response(obj.body, { status: 200, headers });
+      }
+
+      if (method === 'GET' && pathname === '/.well-known/oauth-protected-resource') {
+        return jsonResponse(
+          request,
+          env,
+          buildProtectedResourceMetadata(appOrigin, issuer),
+          200,
+          { 'Cache-Control': 'public, max-age=300' }
+        );
+      }
+
+      if (pathname === '/mcp') {
+        const rate = checkRateLimit('/mcp', request);
+        if (!rate.allowed) {
+          return jsonResponse(
+            request,
+            env,
+            { error: 'Too many requests. Please wait and try again.' },
+            429,
+            { 'Retry-After': String(rate.retryAfterSec) }
+          );
+        }
+
+        if (method === 'DELETE') {
+          return applySecurityHeaders(
+            new Response(null, { status: 204, headers: corsHeadersFor(request, env) })
+          );
+        }
+
+        if (method !== 'POST') {
+          return jsonResponse(
+            request,
+            env,
+            { error: 'Method not allowed. Use POST with JSON-RPC 2.0.' },
+            405,
+            { Allow: 'POST, DELETE, OPTIONS' }
+          );
+        }
+
+        const user = await authenticateRequest(request, env, issuer);
+        if (!user) {
+          return jsonResponse(
+            request,
+            env,
+            {
+              jsonrpc: '2.0',
+              id: null,
+              error: {
+                code: -32001,
+                message: 'Authentication required. Provide a PyIntel Bearer token, session token, or X-API-Key.',
+              },
+            },
+            401,
+            { 'WWW-Authenticate': buildWwwAuthenticateHeader(appOrigin) }
+          );
+        }
+
+        const rawBody = await readBodyWithLimit(request, MAX_MCP_BODY_BYTES);
+        if (!rawBody.ok) {
+          return jsonResponse(
+            request,
+            env,
+            {
+              jsonrpc: '2.0',
+              id: null,
+              error: { code: -32600, message: 'MCP request body too large (max 256 KB).' },
+            },
+            413
+          );
+        }
+
+        let rpcPayload: unknown;
+        try {
+          rpcPayload = JSON.parse(rawBody.text);
+        } catch {
+          return jsonResponse(
+            request,
+            env,
+            {
+              jsonrpc: '2.0',
+              id: null,
+              error: { code: -32700, message: 'Parse error: invalid JSON.' },
+            },
+            400
+          );
+        }
+
+        const outcome = await handleMcpJsonRpcPayload(rpcPayload, {
+          user,
+          appOrigin,
+          issuer,
+          loadProfile: async () => {
+            const row = await env.VITALIS_DB.prepare(
+              'SELECT profile_json, updated_at, version FROM vitalis_profiles WHERE sub = ?'
+            )
+              .bind(user.sub)
+              .first<{ profile_json: string; updated_at: string; version: number }>();
+            if (!row) {
+              return { profile: null, updatedAt: null, version: null };
+            }
+            return {
+              profile: JSON.parse(row.profile_json) as Record<string, unknown>,
+              updatedAt: row.updated_at,
+              version: typeof row.version === 'number' ? row.version : 1,
+            };
+          },
+        });
+
+        if (outcome.status === 202 || outcome.body === null) {
+          return applySecurityHeaders(
+            new Response(null, { status: 202, headers: corsHeadersFor(request, env) })
+          );
+        }
+
+        return jsonResponse(request, env, outcome.body, outcome.status);
       }
 
       if (method === 'GET' && pathname === '/api/health') {
