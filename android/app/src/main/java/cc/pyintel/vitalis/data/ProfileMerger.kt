@@ -2,6 +2,9 @@ package cc.pyintel.vitalis.data
 
 import cc.pyintel.vitalis.domain.BodyMeasurement
 import cc.pyintel.vitalis.domain.BodyScanRecord
+import cc.pyintel.vitalis.domain.CareFollowUp
+import cc.pyintel.vitalis.domain.CareMedication
+import cc.pyintel.vitalis.domain.CarePlanRecord
 import cc.pyintel.vitalis.domain.DeletedIds
 import cc.pyintel.vitalis.domain.FoodEntry
 import cc.pyintel.vitalis.domain.GoalMilestone
@@ -29,6 +32,7 @@ object ProfileMerger {
         val deletedLabReports = (remote.deletedIds.labReports + local.deletedIds.labReports).toSet()
         val deletedRegionalHistory = (remote.deletedIds.regionalHistory + local.deletedIds.regionalHistory).toSet()
         val deletedNutritionEntries = (remote.deletedIds.nutritionEntries + local.deletedIds.nutritionEntries).toSet()
+        val deletedCarePlans = (remote.deletedIds.carePlans + local.deletedIds.carePlans).toSet()
 
         val mergedDeleted = DeletedIds(
             measurements = deletedMeasurements.sorted(),
@@ -38,6 +42,7 @@ object ProfileMerger {
             labReports = deletedLabReports.sorted(),
             regionalHistory = deletedRegionalHistory.sorted(),
             nutritionEntries = deletedNutritionEntries.sorted(),
+            carePlans = deletedCarePlans.sorted(),
         )
 
         val localIsNewer = isNewerOrEqual(local.updatedAt, remote.updatedAt)
@@ -78,6 +83,13 @@ object ProfileMerger {
             local = local.labReports,
             deleted = deletedLabReports,
         ).sortedBy { it.collectedAt }
+
+        val mergedCarePlans = mergeCarePlans(
+            remote = remote.carePlans,
+            local = local.carePlans,
+            deleted = deletedCarePlans,
+            localPreferred = localIsNewer,
+        ).sortedWith(compareBy({ it.messageDate }, { it.id }))
 
         val mergedHabits = mergeHabits(remote.habits, local.habits)
         val mergedRegional = mergeRegional(remote.regional, local.regional)
@@ -120,6 +132,7 @@ object ProfileMerger {
             scans = mergedScans,
             goals = mergedGoals,
             labReports = mergedLabReports,
+            carePlans = mergedCarePlans,
             calibration = mergedCalibration,
             habits = mergedHabits,
             deletedIds = mergedDeleted,
@@ -210,6 +223,57 @@ object ProfileMerger {
             }
         }
         return bySignature.values.toList()
+    }
+
+    private fun mergeCarePlans(
+        remote: List<CarePlanRecord>,
+        local: List<CarePlanRecord>,
+        deleted: Set<String>,
+        localPreferred: Boolean,
+    ): List<CarePlanRecord> {
+        val remoteById = remote.associateBy { it.id }
+        val localById = local.associateBy { it.id }
+        val ids = (remoteById.keys + localById.keys).toSet()
+        val out = mutableListOf<CarePlanRecord>()
+        for (id in ids) {
+            if (id in deleted) continue
+            val r = remoteById[id]
+            val l = localById[id]
+            if (r != null && l == null) {
+                out.add(r)
+                continue
+            }
+            if (l != null && r == null) {
+                out.add(l)
+                continue
+            }
+            if (r == null || l == null) continue
+
+            val primary = if (localPreferred) l else r
+            val secondary = if (localPreferred) r else l
+            val secMedById = secondary.medications.associateBy { it.id }
+            val meds: List<CareMedication> = primary.medications.map { pm ->
+                val sm = secMedById[pm.id] ?: return@map pm
+                pm.copy(takenDates = (pm.takenDates + sm.takenDates).distinct().sorted())
+            }
+            val secFuById = secondary.followUps.associateBy { it.id }
+            val followUps: List<CareFollowUp> = primary.followUps.map { pf ->
+                val sf = secFuById[pf.id] ?: return@map pf
+                val cmp = when {
+                    !pf.completedAt.isNullOrBlank() && !sf.completedAt.isNullOrBlank() -> pf.completedAt.compareTo(sf.completedAt)
+                    !pf.completedAt.isNullOrBlank() -> 1
+                    !sf.completedAt.isNullOrBlank() -> -1
+                    else -> 0
+                }
+                when {
+                    cmp < 0 -> pf.copy(completed = sf.completed, completedAt = sf.completedAt)
+                    cmp == 0 && (pf.completed || sf.completed) -> pf.copy(completed = true, completedAt = pf.completedAt ?: sf.completedAt)
+                    else -> pf
+                }
+            }
+            out.add(primary.copy(medications = meds, followUps = followUps))
+        }
+        return out
     }
 
     private fun mergeHabits(

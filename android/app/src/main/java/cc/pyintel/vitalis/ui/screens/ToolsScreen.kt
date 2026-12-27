@@ -43,8 +43,10 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Refresh
@@ -88,7 +90,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -103,6 +107,8 @@ import cc.pyintel.vitalis.BuildConfig
 import cc.pyintel.vitalis.data.remote.AppUpdateChecker
 import cc.pyintel.vitalis.data.remote.AppUpdateInfo
 import cc.pyintel.vitalis.data.remote.VitalisApiClient
+import cc.pyintel.vitalis.domain.CarePlanHelper
+import cc.pyintel.vitalis.domain.CarePlanRecord
 import cc.pyintel.vitalis.domain.FhirExporter
 import cc.pyintel.vitalis.domain.LabMarkerResult
 import cc.pyintel.vitalis.domain.LabReportRecord
@@ -129,6 +135,7 @@ import kotlin.math.round
 
 private enum class ToolsTab(val label: String) {
     LABS("Labs"),
+    CARE_PLAN("Care Plan & Meds"),
     NAVY("Navy BF%"),
     MACROS("Macros"),
     STRENGTH("1RM"),
@@ -440,6 +447,17 @@ fun ToolsScreen(
             } else {
                 "${profile.labReports.size} report(s)" + if (flaggedCount > 0) " · $flaggedCount flagged" else " · All normal"
             }
+            val careMedCount = remember(profile.carePlans) {
+                profile.carePlans.sumOf { it.medications.size }
+            }
+            val carePendingCount = remember(profile.carePlans) {
+                profile.carePlans.sumOf { p -> p.followUps.count { !it.completed } }
+            }
+            val careSubtitle = if (profile.carePlans.isEmpty()) {
+                "Import doctor messages & meds"
+            } else {
+                "$careMedCount med(s)" + if (carePendingCount > 0) " · $carePendingCount follow-up(s)" else " · Up to date"
+            }
             val todayLog = profile.habits.find { it.date == todayDate.toString() }
             val habitsDone = listOfNotNull(
                 todayLog?.weighedIn?.takeIf { it },
@@ -470,6 +488,13 @@ fun ToolsScreen(
                         subtitle = labsSubtitle,
                         badge = if (flaggedCount > 0) "$flaggedCount" else null,
                         onClick = { selectedTab = ToolsTab.LABS },
+                    ),
+                    ToolsHubItem(
+                        icon = Icons.Rounded.Medication,
+                        title = "Care Plan & Medications",
+                        subtitle = careSubtitle,
+                        badge = if (carePendingCount > 0) "$carePendingCount" else null,
+                        onClick = { selectedTab = ToolsTab.CARE_PLAN },
                     ),
                     ToolsHubItem(
                         icon = Icons.Rounded.SystemUpdate,
@@ -598,6 +623,12 @@ fun ToolsScreen(
 
         when (tab) {
             ToolsTab.LABS -> LabsTabContent(profile.labReports)
+
+            ToolsTab.CARE_PLAN -> CarePlanTabContent(
+                carePlans = profile.carePlans,
+                todayDate = todayDate.toString(),
+                viewModel = viewModel,
+            )
 
             ToolsTab.NAVY -> {
                 val latest = profile.measurements.lastOrNull()
@@ -2358,5 +2389,470 @@ private fun formatLastSynced(iso: String?): String {
         "Last synced: ${formatter.format(instant)}"
     }.getOrElse {
         "Last synced: $iso"
+    }
+}
+
+@Composable
+private fun CarePlanTabContent(
+    carePlans: List<CarePlanRecord>,
+    todayDate: String,
+    viewModel: VitalisViewModel,
+) {
+    val clipboard = LocalClipboardManager.current
+    val plansDesc = remember(carePlans) { carePlans.reversed() }
+    val allMeds = remember(plansDesc) {
+        plansDesc.flatMap { p -> p.medications.map { m -> Triple(p.id, p.provider, m) } }
+    }
+    val allFollowUps = remember(plansDesc) {
+        plansDesc.flatMap { p -> p.followUps.map { f -> p.id to f } }
+            .sortedBy { if (it.second.completed) 1 else 0 }
+    }
+    val guidance = remember(plansDesc) {
+        plansDesc.flatMap { it.lifestyleGuidance }.distinctBy { it.lowercase().trim() }
+    }
+
+    var doctorMessage by remember { mutableStateOf("") }
+    var pastedJson by remember { mutableStateOf("") }
+    var parseError by remember { mutableStateOf<String?>(null) }
+    var previewPlan by remember { mutableStateOf<CarePlanRecord?>(null) }
+
+    val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Active Medications & Supplements
+        if (allMeds.isNotEmpty()) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = cardBorder,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(
+                            Icons.Rounded.Medication,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column {
+                            Text("Medications & Supplements", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Tap to log doses. Weekly items stay checked all week.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    allMeds.forEach { (planId, provider, med) ->
+                        val taken = CarePlanHelper.isMedicationTakenForPeriod(med, todayDate)
+                        val takenCount = med.takenDates.size
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (taken) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (taken) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(med.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            med.dose,
+                                            fontFamily = VitalisMono,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                                    ) {
+                                        Text(
+                                            CarePlanHelper.formatFrequencyBadge(med).uppercase(Locale.US),
+                                            fontFamily = VitalisMono,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+
+                                val metaParts = listOfNotNull(
+                                    med.durationText?.let { "For $it" },
+                                    med.endDate?.let { "through $it" },
+                                    provider,
+                                )
+                                if (metaParts.isNotEmpty()) {
+                                    Text(
+                                        metaParts.joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+
+                                if (!med.interactions.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.Top,
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Warning,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.size(14.dp).padding(top = 1.dp),
+                                            )
+                                            Text(
+                                                med.interactions,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (!med.instructions.isNullOrBlank()) {
+                                    Text(
+                                        med.instructions,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+
+                                if (!med.stepDownPlan.isNullOrBlank()) {
+                                    Text(
+                                        "Next phase: ${med.stepDownPlan}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        if (takenCount > 0) "$takenCount dose(s) logged" else "Not logged yet",
+                                        fontFamily = VitalisMono,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Button(
+                                        onClick = { viewModel.toggleCareMedicationDose(planId, med.id, todayDate) },
+                                        shape = RoundedCornerShape(50),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        colors = if (taken) {
+                                            ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            )
+                                        } else {
+                                            ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.surface,
+                                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        },
+                                        border = if (taken) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    ) {
+                                        if (taken) {
+                                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                        }
+                                        Text(
+                                            when {
+                                                taken && med.frequency == "weekly" -> "Taken this week"
+                                                taken -> "Taken today"
+                                                med.frequency == "weekly" -> "Mark weekly dose"
+                                                else -> "Mark taken"
+                                            },
+                                            fontSize = 12.sp,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Follow-Ups & Action Items
+        if (allFollowUps.isNotEmpty()) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = cardBorder,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Follow-Ups & Reminders (${allFollowUps.count { !it.second.completed }} remaining)",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    allFollowUps.forEach { (planId, item) ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (item.completed) 0.25f else 0.5f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { viewModel.toggleCareFollowUp(planId, item.id) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = if (item.completed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(20.dp).padding(top = 1.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        item.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (item.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    val sub = listOfNotNull(
+                                        item.dueDate?.let { "Target: $it" },
+                                        item.timeframeText,
+                                        item.category.uppercase(Locale.US),
+                                    ).joinToString(" · ")
+                                    if (sub.isNotEmpty()) {
+                                        Text(
+                                            sub,
+                                            fontFamily = VitalisMono,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Lifestyle & Diet Guidance
+        if (guidance.isNotEmpty()) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = cardBorder,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Lifestyle & Diet Guidance", style = MaterialTheme.typography.titleMedium)
+                    guidance.forEach { line ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "• $line",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Built-in Prompt + Doctor Message Import Card
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Import Doctor Message", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "1. Paste a doctor message below and copy the built-in AI prompt. 2. Paste the JSON your AI agent returns to save medications & follow-ups.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = doctorMessage,
+                    onValueChange = { doctorMessage = it },
+                    label = { Text("Doctor message (optional)") },
+                    minLines = 3,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(CarePlanHelper.buildCarePlanPrompt(doctorMessage)))
+                        viewModel.showToast(
+                            if (doctorMessage.isNotBlank()) "Copied prompt + message" else "Copied built-in AI prompt"
+                        )
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (doctorMessage.isNotBlank()) "Copy Prompt + Message" else "Copy Built-In AI Prompt")
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                OutlinedTextField(
+                    value = pastedJson,
+                    onValueChange = {
+                        pastedJson = it
+                        parseError = null
+                    },
+                    label = { Text("Paste AI JSON output") },
+                    minLines = 3,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!parseError.isNullOrBlank()) {
+                    Text(
+                        parseError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Button(
+                    onClick = {
+                        when (val res = CarePlanHelper.parseCarePlanJson(pastedJson)) {
+                            is CarePlanHelper.ParseResult.Ok -> {
+                                previewPlan = res.plan
+                                parseError = null
+                            }
+                            is CarePlanHelper.ParseResult.Err -> parseError = res.message
+                        }
+                    },
+                    enabled = pastedJson.isNotBlank(),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Preview & Import Care Plan")
+                }
+            }
+        }
+
+        // Preview dialog/card before saving
+        val pending = previewPlan
+        if (pending != null) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Ready to Import", fontFamily = VitalisMono, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                    Text(pending.sourceTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        listOfNotNull(pending.provider, pending.messageDate).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "${pending.medications.size} medication(s) · ${pending.followUps.size} follow-up(s) · ${pending.lifestyleGuidance.size} guidance item(s)",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { previewPlan = null },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Discard")
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.importCarePlan(pending)
+                                previewPlan = null
+                                pastedJson = ""
+                                doctorMessage = ""
+                            },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Save")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Saved Doctor Messages History
+        if (plansDesc.isNotEmpty()) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = cardBorder,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Saved Doctor Messages (${plansDesc.size})", style = MaterialTheme.typography.titleMedium)
+                    plansDesc.forEach { plan ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(plan.sourceTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    listOfNotNull(
+                                        plan.messageDate,
+                                        plan.provider,
+                                        "${plan.medications.size} med(s)",
+                                    ).joinToString(" · "),
+                                    fontFamily = VitalisMono,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { viewModel.deleteCarePlan(plan.id) }) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = "Delete ${plan.sourceTitle}",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

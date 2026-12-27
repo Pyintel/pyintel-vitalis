@@ -17,6 +17,7 @@ import cc.pyintel.vitalis.data.remote.VitalisApiClient
 import cc.pyintel.vitalis.domain.BodyMeasurement
 import cc.pyintel.vitalis.domain.BodyScanRecord
 import cc.pyintel.vitalis.domain.BodyZone
+import cc.pyintel.vitalis.domain.CarePlanRecord
 import cc.pyintel.vitalis.domain.GoalMilestone
 import cc.pyintel.vitalis.domain.HabitDayLog
 import cc.pyintel.vitalis.domain.RegionalBiometrics
@@ -1051,6 +1052,83 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
         e2eePassphrase = null
         _e2eeUnlocked.value = false
         if (!silent) showToast("E2EE scan passphrase locked")
+    }
+
+    // -------------------------------------------------------------------------
+    // Care Plans, Medications & Doctor Messages
+    // -------------------------------------------------------------------------
+
+    fun importCarePlan(plan: CarePlanRecord) {
+        updateProfile(
+            { cur ->
+                val remaining = cur.carePlans.filterNot { it.id == plan.id }
+                val nextPlans = (remaining + plan).sortedWith(compareBy({ it.messageDate }, { it.id }))
+                val nextDeleted = cur.deletedIds.copy(carePlans = cur.deletedIds.carePlans.filterNot { it == plan.id })
+                cur.copy(carePlans = nextPlans, deletedIds = nextDeleted)
+            },
+            "Saved care plan · ${plan.medications.size} med(s), ${plan.followUps.size} follow-up(s)",
+        )
+    }
+
+    fun deleteCarePlan(planId: String) {
+        updateProfile(
+            { cur ->
+                val nextPlans = cur.carePlans.filterNot { it.id == planId }
+                val nextDeleted = cur.deletedIds.copy(carePlans = (cur.deletedIds.carePlans + planId).distinct().sorted())
+                cur.copy(carePlans = nextPlans, deletedIds = nextDeleted)
+            },
+            "Care plan removed",
+        )
+    }
+
+    fun toggleCareMedicationDose(planId: String, medicationId: String, dateIso: String = LocalDate.now().toString()) {
+        updateProfile(
+            { cur ->
+                val nextPlans = cur.carePlans.map { p ->
+                    if (p.id != planId) p
+                    else p.copy(
+                        medications = p.medications.map { m ->
+                            if (m.id != medicationId) m
+                            else {
+                                val nextDates = if (dateIso in m.takenDates) {
+                                    m.takenDates.filterNot { it == dateIso }
+                                } else {
+                                    (m.takenDates + dateIso).distinct().sorted()
+                                }
+                                m.copy(takenDates = nextDates)
+                            }
+                        }
+                    )
+                }
+                cur.copy(carePlans = nextPlans)
+            },
+            null,
+        )
+    }
+
+    fun toggleCareFollowUp(planId: String, followUpId: String) {
+        val nowIso = java.time.Instant.now().toString()
+        updateProfile(
+            { cur ->
+                val nextPlans = cur.carePlans.map { p ->
+                    if (p.id != planId) p
+                    else p.copy(
+                        followUps = p.followUps.map { f ->
+                            if (f.id != followUpId) f
+                            else {
+                                val nextDone = !f.completed
+                                f.copy(
+                                    completed = nextDone,
+                                    completedAt = if (nextDone) nowIso else null,
+                                )
+                            }
+                        }
+                    )
+                }
+                cur.copy(carePlans = nextPlans)
+            },
+            null,
+        )
     }
 
     fun setScanStorageMode(mode: ScanStorageMode) {

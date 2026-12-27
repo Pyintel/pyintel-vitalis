@@ -32,6 +32,7 @@ data class DeletedIds(
     val labReports: List<String> = emptyList(),
     val regionalHistory: List<String> = emptyList(),
     val nutritionEntries: List<String> = emptyList(),
+    val carePlans: List<String> = emptyList(),
 )
 
 @Serializable
@@ -240,6 +241,59 @@ data class LabReportRecord(
 )
 
 @Serializable
+data class CareMedication(
+    val id: String,
+    val name: String,
+    val dose: String,
+    val frequency: String = "daily", // daily | twice_daily | weekly | as_needed | custom
+    val frequencyLabel: String? = null,
+    val durationText: String? = null,
+    val endDate: String? = null,
+    val instructions: String? = null,
+    val interactions: String? = null,
+    val stepDownPlan: String? = null,
+    val takenDates: List<String> = emptyList(),
+)
+
+@Serializable
+data class CareFollowUp(
+    val id: String,
+    val title: String,
+    val dueDate: String? = null,
+    val timeframeText: String? = null,
+    val category: String = "action", // appointment | lab | action | other
+    val notes: String? = null,
+    val completed: Boolean = false,
+    val completedAt: String? = null,
+)
+
+@Serializable
+data class CareLabMention(
+    val name: String,
+    val value: Double? = null,
+    val valueText: String? = null,
+    val unit: String? = null,
+    val flag: String = "unknown",
+    val category: String = "other",
+    val note: String? = null,
+)
+
+@Serializable
+data class CarePlanRecord(
+    val id: String,
+    val sourceTitle: String,
+    val provider: String? = null,
+    val messageDate: String,
+    val importedAt: String = "",
+    val summary: String? = null,
+    val medications: List<CareMedication> = emptyList(),
+    val followUps: List<CareFollowUp> = emptyList(),
+    val lifestyleGuidance: List<String> = emptyList(),
+    val labMentions: List<CareLabMention> = emptyList(),
+    val dietNotes: String? = null,
+)
+
+@Serializable
 data class VitalisProfile(
     val unitSystem: UnitSystem = UnitSystem.IMPERIAL,
     val themeMode: ThemeMode = ThemeMode.AUTO,
@@ -258,6 +312,7 @@ data class VitalisProfile(
     val scans: List<BodyScanRecord> = emptyList(),
     val goals: List<GoalMilestone> = emptyList(),
     val labReports: List<LabReportRecord> = emptyList(),
+    val carePlans: List<CarePlanRecord> = emptyList(),
     val calibration: ScanCalibration = ScanCalibration(),
     val habits: List<HabitDayLog> = emptyList(),
     val deletedIds: DeletedIds = DeletedIds(),
