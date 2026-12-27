@@ -214,6 +214,56 @@ export interface NutritionProfileState {
   updatedAt?: string;
 }
 
+export interface CareMedication {
+  id: string;
+  name: string;
+  dose: string;
+  frequency: 'daily' | 'twice_daily' | 'weekly' | 'as_needed' | 'custom';
+  frequencyLabel?: string;
+  durationText?: string;
+  endDate?: string; // ISO date YYYY-MM-DD
+  instructions?: string;
+  interactions?: string; // e.g. "Avoid dairy 1–2h before/after"
+  stepDownPlan?: string; // e.g. "Switch to 1,000 IU daily after 4 months"
+  takenDates?: string[]; // Local ISO dates YYYY-MM-DD when user marked taken
+}
+
+export interface CareFollowUp {
+  id: string;
+  title: string;
+  dueDate?: string; // ISO date YYYY-MM-DD
+  timeframeText?: string; // e.g. "After 3 months"
+  category: 'appointment' | 'lab' | 'action' | 'other';
+  notes?: string;
+  completed?: boolean;
+  completedAt?: string;
+}
+
+export interface CareLabMention {
+  name: string;
+  value: number | null;
+  valueText?: string;
+  unit?: string;
+  flag: LabFlag;
+  category: LabCategory;
+  note?: string;
+}
+
+export interface CarePlanRecord {
+  id: string;
+  sourceTitle: string; // e.g. "Blood Test Results - Abnormal"
+  provider?: string; // e.g. "Dr. Alex Rivera, MD"
+  messageDate: string; // Local ISO date YYYY-MM-DD
+  importedAt: string; // Full ISO timestamp
+  summary?: string;
+  medications: CareMedication[];
+  followUps: CareFollowUp[];
+  lifestyleGuidance: string[];
+  labMentions?: CareLabMention[];
+  dietNotes?: string;
+  rawNotes?: string;
+}
+
 export interface DeletedIds {
   measurements?: string[];
   workouts?: string[];
@@ -222,6 +272,7 @@ export interface DeletedIds {
   labReports?: string[];
   regionalHistory?: string[];
   nutritionEntries?: string[];
+  carePlans?: string[];
 }
 
 export interface VitalisProfile {
@@ -239,6 +290,7 @@ export interface VitalisProfile {
   scans: BodyScanRecord[];
   goals: GoalMilestone[];
   labReports?: LabReportRecord[];
+  carePlans?: CarePlanRecord[];
   calibration?: ScanCalibration;
   privacyPinHash?: string | null;
   scanStorageMode?: ScanStorageMode;

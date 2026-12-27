@@ -4,6 +4,7 @@ import type {
   BodyMeasurement,
   BodyRegionId,
   BodyScanRecord,
+  CarePlanRecord,
   DeletedIds,
   FoodEntry,
   GoalMilestone,
@@ -26,6 +27,7 @@ import {
   labReportContentKey,
   mergeProfiles,
   normalizeProfile,
+  sortCarePlansChronologically,
   sortFoodEntriesChronologically,
   sortLabReportsChronologically,
   sortRegionalHistoryChronologically,
@@ -115,6 +117,10 @@ interface HealthContextValue {
   deleteGoal: (id: string) => void;
   importLabReports: (reports: LabReportRecord[]) => number;
   deleteLabReport: (id: string) => void;
+  importCarePlan: (plan: CarePlanRecord) => void;
+  deleteCarePlan: (id: string) => void;
+  toggleCareMedicationDose: (planId: string, medicationId: string, dateIso: string) => void;
+  toggleCareFollowUp: (planId: string, followUpId: string) => void;
   updateCalibration: (patch: Partial<ScanCalibration>) => void;
   setPrivacyPinHash: (hash: string | null) => void;
   setScanStorageMode: (mode: ScanStorageMode) => void;
@@ -1127,6 +1133,91 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
     [persist, showToast]
   );
 
+  const importCarePlan = useCallback(
+    (plan: CarePlanRecord) => {
+      const cur = profileRef.current;
+      const existing = (cur.carePlans ?? []).filter((p) => p.id !== plan.id);
+      const next = sortCarePlansChronologically([...existing, plan]);
+      const nextDeleted = cur.deletedIds?.carePlans?.filter((id) => id !== plan.id);
+      persist({
+        ...cur,
+        carePlans: next,
+        ...(cur.deletedIds
+          ? {
+              deletedIds: {
+                ...cur.deletedIds,
+                ...(nextDeleted && nextDeleted.length > 0 ? { carePlans: nextDeleted } : {}),
+              },
+            }
+          : {}),
+      });
+      showToast(
+        `Saved care plan · ${plan.medications.length} med(s), ${plan.followUps.length} follow-up(s)`
+      );
+    },
+    [persist, showToast]
+  );
+
+  const deleteCarePlan = useCallback(
+    (id: string) => {
+      const cur = profileRef.current;
+      persist({
+        ...cur,
+        carePlans: (cur.carePlans ?? []).filter((p) => p.id !== id),
+        deletedIds: addDeletedId(cur.deletedIds, 'carePlans', id),
+      });
+      showToast('Care plan removed');
+    },
+    [persist, showToast]
+  );
+
+  const toggleCareMedicationDose = useCallback(
+    (planId: string, medicationId: string, dateIso: string) => {
+      const cur = profileRef.current;
+      const nextPlans = (cur.carePlans ?? []).map((p) => {
+        if (p.id !== planId) return p;
+        return {
+          ...p,
+          medications: p.medications.map((m) => {
+            if (m.id !== medicationId) return m;
+            const existing = m.takenDates ?? [];
+            const hasDate = existing.includes(dateIso);
+            const takenDates = hasDate
+              ? existing.filter((d) => d !== dateIso)
+              : [...existing, dateIso].sort();
+            return { ...m, takenDates };
+          }),
+        };
+      });
+      persist({ ...cur, carePlans: nextPlans });
+    },
+    [persist]
+  );
+
+  const toggleCareFollowUp = useCallback(
+    (planId: string, followUpId: string) => {
+      const cur = profileRef.current;
+      const nowIso = new Date().toISOString();
+      const nextPlans = (cur.carePlans ?? []).map((p) => {
+        if (p.id !== planId) return p;
+        return {
+          ...p,
+          followUps: p.followUps.map((f) => {
+            if (f.id !== followUpId) return f;
+            const completed = !f.completed;
+            return {
+              ...f,
+              completed,
+              ...(completed ? { completedAt: nowIso } : { completedAt: undefined }),
+            };
+          }),
+        };
+      });
+      persist({ ...cur, carePlans: nextPlans });
+    },
+    [persist]
+  );
+
   const updateCalibration = useCallback(
     (patch: Partial<ScanCalibration>) => {
       const cur = profileRef.current;
@@ -1346,6 +1437,10 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
         deleteGoal,
         importLabReports,
         deleteLabReport,
+        importCarePlan,
+        deleteCarePlan,
+        toggleCareMedicationDose,
+        toggleCareFollowUp,
         updateCalibration,
         setPrivacyPinHash,
         setScanStorageMode,

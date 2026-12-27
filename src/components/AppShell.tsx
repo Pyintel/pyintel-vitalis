@@ -65,7 +65,7 @@ const NAV_ITEMS: Array<{
     id: 'fhir-vault',
     label: 'Labs & FHIR Vault',
     shortLabel: 'Labs',
-    subtitle: 'PDF bloodwork extraction, biomarker trends & FHIR R4 export',
+    subtitle: 'PDF bloodwork, doctor messages, care plans & FHIR R4 export',
     icon: FileCode2,
   },
   {

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Download, FileCode2, FlaskConical, Upload } from 'lucide-react';
+import { Check, Copy, Download, FileCode2, FlaskConical, MessageSquareText, Upload } from 'lucide-react';
+import { CarePlanHub } from '../components/CarePlanHub';
 import { LabResultsHub } from '../components/LabResultsHub';
 import { useAuth } from '../context/AuthContext';
 import { useHealth } from '../context/HealthContext';
@@ -13,7 +14,15 @@ export function FhirVaultView() {
   const { user } = useAuth();
   const { profile, latestMeasurement, importMeasurements } = useHealth();
 
-  const [tab, setTab] = useState<'labs' | 'fhir'>('labs');
+  const [tab, setTab] = useState<'labs' | 'care-plan' | 'fhir'>('labs');
+  const pendingCareCount = useMemo(
+    () =>
+      (profile.carePlans ?? []).reduce(
+        (acc, p) => acc + (p.followUps ?? []).filter((f) => !f.completed).length,
+        0
+      ),
+    [profile.carePlans]
+  );
   const [copied, setCopied] = useState(false);
   const [importText, setImportText] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
@@ -117,8 +126,8 @@ export function FhirVaultView() {
             Labs &amp; FHIR Vault
           </h1>
           <p className="text-sm text-on-surface-variant mt-1">
-            Extract biomarkers from MyChart lab PDFs privately on-device, track trends over time,
-            and export LOINC-coded FHIR R4 bundles.
+            Extract biomarkers from MyChart lab PDFs, turn doctor messages into trackable care
+            plans, and export LOINC-coded FHIR R4 bundles.
           </p>
         </div>
 
@@ -132,40 +141,70 @@ export function FhirVaultView() {
       <div
         role="tablist"
         aria-label="Labs and FHIR views"
-        className="inline-flex items-center gap-1 p-1 rounded-full bg-surface-container-lowest shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/25 self-start"
+        className="flex flex-wrap items-center gap-1 p-1 rounded-full bg-surface-container-lowest shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/25 self-start max-w-full"
       >
         <button
           type="button"
           role="tab"
           aria-selected={tab === 'labs'}
           onClick={() => setTab('labs')}
-          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+          className={`inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
             tab === 'labs'
               ? 'bg-primary text-on-primary shadow-xs'
               : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low'
           }`}
         >
-          <FlaskConical className="w-3.5 h-3.5" />
-          <span>Lab Results &amp; PDF Upload</span>
+          <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+          <span className="sm:hidden">Labs</span>
+          <span className="hidden sm:inline">Lab Results &amp; PDF Upload</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'care-plan'}
+          onClick={() => setTab('care-plan')}
+          className={`inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+            tab === 'care-plan'
+              ? 'bg-primary text-on-primary shadow-xs'
+              : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low'
+          }`}
+        >
+          <MessageSquareText className="w-3.5 h-3.5 shrink-0" />
+          <span className="sm:hidden">Care Plan</span>
+          <span className="hidden sm:inline">Care Plan &amp; Messages</span>
+          {pendingCareCount > 0 && (
+            <span
+              className={`font-data text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none ${
+                tab === 'care-plan'
+                  ? 'bg-on-primary/20 text-on-primary'
+                  : 'bg-secondary-container text-on-secondary-container'
+              }`}
+            >
+              {pendingCareCount}
+            </span>
+          )}
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={tab === 'fhir'}
           onClick={() => setTab('fhir')}
-          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+          className={`inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
             tab === 'fhir'
               ? 'bg-primary text-on-primary shadow-xs'
               : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low'
           }`}
         >
-          <FileCode2 className="w-3.5 h-3.5" />
-          <span>FHIR R4 Vault</span>
+          <FileCode2 className="w-3.5 h-3.5 shrink-0" />
+          <span className="sm:hidden">FHIR</span>
+          <span className="hidden sm:inline">FHIR R4 Vault</span>
         </button>
       </div>
 
       {tab === 'labs' ? (
         <LabResultsHub />
+      ) : tab === 'care-plan' ? (
+        <CarePlanHub />
       ) : (
         <>
           {/* LOINC Observation Summary Strip */}

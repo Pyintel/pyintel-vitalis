@@ -1,6 +1,9 @@
 import type {
   BodyMeasurement,
   BodyScanRecord,
+  CareFollowUp,
+  CareMedication,
+  CarePlanRecord,
   DeletedIds,
   FoodEntry,
   GoalMilestone,
@@ -32,6 +35,7 @@ export const EMPTY_PROFILE: VitalisProfile = {
   scans: [],
   goals: [],
   labReports: [],
+  carePlans: [],
   calibration: {},
   privacyPinHash: null,
   habits: [],
@@ -64,6 +68,10 @@ export function sortScansChronologically(entries: BodyScanRecord[]): BodyScanRec
 
 export function sortLabReportsChronologically(entries: LabReportRecord[]): LabReportRecord[] {
   return [...entries].sort((a, b) => compareDatesAsc(a.collectedAt, b.collectedAt, a.id, b.id));
+}
+
+export function sortCarePlansChronologically(entries: CarePlanRecord[]): CarePlanRecord[] {
+  return [...entries].sort((a, b) => compareDatesAsc(a.messageDate, b.messageDate, a.id, b.id));
 }
 
 export function sortHabitsChronologically(entries: HabitDayLog[]): HabitDayLog[] {
@@ -166,6 +174,9 @@ export function normalizeProfile(parsed?: Partial<VitalisProfile> | null): Vital
     labReports: Array.isArray(parsed.labReports)
       ? sortLabReportsChronologically(parsed.labReports)
       : [],
+    carePlans: Array.isArray(parsed.carePlans)
+      ? sortCarePlansChronologically(parsed.carePlans)
+      : [],
     calibration:
       parsed.calibration && typeof parsed.calibration === 'object'
         ? { ...parsed.calibration }
@@ -197,6 +208,7 @@ function normalizeDeletedIds(raw?: DeletedIds | null): DeletedIds {
   const labReports = clean(raw.labReports);
   const regionalHistory = clean(raw.regionalHistory);
   const nutritionEntries = clean(raw.nutritionEntries);
+  const carePlans = clean(raw.carePlans);
   if (measurements) out.measurements = measurements;
   if (workouts) out.workouts = workouts;
   if (scans) out.scans = scans;
@@ -204,6 +216,7 @@ function normalizeDeletedIds(raw?: DeletedIds | null): DeletedIds {
   if (labReports) out.labReports = labReports;
   if (regionalHistory) out.regionalHistory = regionalHistory;
   if (nutritionEntries) out.nutritionEntries = nutritionEntries;
+  if (carePlans) out.carePlans = carePlans;
   return out;
 }
 
@@ -223,6 +236,7 @@ function mergeDeletedIds(remote?: DeletedIds, local?: DeletedIds): DeletedIds {
   const labReports = unionIdLists(remote?.labReports, local?.labReports);
   const regionalHistory = unionIdLists(remote?.regionalHistory, local?.regionalHistory);
   const nutritionEntries = unionIdLists(remote?.nutritionEntries, local?.nutritionEntries);
+  const carePlans = unionIdLists(remote?.carePlans, local?.carePlans);
   if (measurements) out.measurements = measurements;
   if (workouts) out.workouts = workouts;
   if (scans) out.scans = scans;
@@ -230,6 +244,7 @@ function mergeDeletedIds(remote?: DeletedIds, local?: DeletedIds): DeletedIds {
   if (labReports) out.labReports = labReports;
   if (regionalHistory) out.regionalHistory = regionalHistory;
   if (nutritionEntries) out.nutritionEntries = nutritionEntries;
+  if (carePlans) out.carePlans = carePlans;
   return out;
 }
 
@@ -307,6 +322,78 @@ function mergeLabReports(
   }
 
   return sortLabReportsChronologically(Array.from(byContent.values()));
+}
+
+function mergeCarePlans(
+  remotePlans: CarePlanRecord[],
+  localPlans: CarePlanRecord[],
+  deletedSet: Set<string>,
+  preferRemote: boolean
+): CarePlanRecord[] {
+  const remoteById = new Map<string, CarePlanRecord>();
+  const localById = new Map<string, CarePlanRecord>();
+  for (const p of remotePlans) if (p?.id) remoteById.set(p.id, p);
+  for (const p of localPlans) if (p?.id) localById.set(p.id, p);
+
+  const ids = new Set<string>([...remoteById.keys(), ...localById.keys()]);
+  const out: CarePlanRecord[] = [];
+  for (const id of ids) {
+    if (deletedSet.has(id)) continue;
+    const r = remoteById.get(id);
+    const l = localById.get(id);
+    if (r && !l) {
+      out.push(r);
+      continue;
+    }
+    if (l && !r) {
+      out.push(l);
+      continue;
+    }
+    if (!r || !l) continue;
+
+    const primary = preferRemote ? r : l;
+    const secondary = preferRemote ? l : r;
+
+    // Union takenDates on matching medications so dose check-ins on both devices survive
+    const secMedById = new Map<string, CareMedication>();
+    for (const m of secondary.medications ?? []) if (m?.id) secMedById.set(m.id, m);
+    const medications: CareMedication[] = (primary.medications ?? []).map((pm) => {
+      const sm = secMedById.get(pm.id);
+      if (!sm) return pm;
+      const dates = Array.from(
+        new Set([...(pm.takenDates ?? []), ...(sm.takenDates ?? [])])
+      ).sort();
+      return dates.length > 0 ? { ...pm, takenDates: dates } : pm;
+    });
+
+    // Union completed follow-ups by id (if either device completed it, prefer completed state)
+    const secFuById = new Map<string, CareFollowUp>();
+    for (const f of secondary.followUps ?? []) if (f?.id) secFuById.set(f.id, f);
+    const followUps: CareFollowUp[] = (primary.followUps ?? []).map((pf) => {
+      const sf = secFuById.get(pf.id);
+      if (!sf) return pf;
+      const cmp = compareTimestamps(pf.completedAt, sf.completedAt);
+      if (cmp < 0) return { ...pf, completed: sf.completed, completedAt: sf.completedAt };
+      if (cmp === 0 && (sf.completed || pf.completed)) {
+        return {
+          ...pf,
+          completed: true,
+          ...(pf.completedAt || sf.completedAt
+            ? { completedAt: pf.completedAt ?? sf.completedAt }
+            : {}),
+        };
+      }
+      return pf;
+    });
+
+    out.push({
+      ...primary,
+      medications,
+      followUps,
+    });
+  }
+
+  return sortCarePlansChronologically(out);
 }
 
 function mergeScans(
@@ -501,6 +588,7 @@ export function mergeProfiles(
   const deletedLabReports = new Set(deletedIds.labReports ?? []);
   const deletedRegionalHistory = new Set(deletedIds.regionalHistory ?? []);
   const deletedNutritionEntries = new Set(deletedIds.nutritionEntries ?? []);
+  const deletedCarePlans = new Set(deletedIds.carePlans ?? []);
 
   const measurements = sortMeasurementsChronologically(
     mergeById<BodyMeasurement>(
@@ -519,6 +607,12 @@ export function mergeProfiles(
     remote.labReports ?? [],
     local.labReports ?? [],
     deletedLabReports,
+    remoteNewer
+  );
+  const carePlans = mergeCarePlans(
+    remote.carePlans ?? [],
+    local.carePlans ?? [],
+    deletedCarePlans,
     remoteNewer
   );
   const habits = mergeHabits(remote.habits ?? [], local.habits ?? []);
@@ -654,6 +748,7 @@ export function mergeProfiles(
     scans,
     goals,
     labReports,
+    carePlans,
     calibration,
     privacyPinHash: typeof privacyPinHash === 'string' ? privacyPinHash : null,
     ...(scanStorageMode === 'local_only' ||

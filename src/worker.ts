@@ -126,6 +126,7 @@ const ALLOWED_PROFILE_KEYS = new Set<string>([
   'scans',
   'goals',
   'labReports',
+  'carePlans',
   'calibration',
   'privacyPinHash',
   'scanStorageMode',
