@@ -4,6 +4,10 @@ import cc.pyintel.vitalis.BuildConfig
 import cc.pyintel.vitalis.domain.BodyMeasurement
 import cc.pyintel.vitalis.domain.BodyScanRecord
 import cc.pyintel.vitalis.domain.BodyZone
+import cc.pyintel.vitalis.domain.CareFollowUp
+import cc.pyintel.vitalis.domain.CareLabMention
+import cc.pyintel.vitalis.domain.CareMedication
+import cc.pyintel.vitalis.domain.CarePlanRecord
 import cc.pyintel.vitalis.domain.DeletedIds
 import cc.pyintel.vitalis.domain.FoodEntry
 import cc.pyintel.vitalis.domain.GoalMetric
@@ -805,6 +809,94 @@ object VitalisApiClient {
             },
         )
 
+        put(
+            "carePlans",
+            buildJsonArray {
+                profile.carePlans.forEach { p ->
+                    add(
+                        buildJsonObject {
+                            put("id", p.id)
+                            put("sourceTitle", p.sourceTitle)
+                            putOptionalString("provider", p.provider)
+                            put("messageDate", p.messageDate)
+                            put("importedAt", p.importedAt)
+                            putOptionalString("summary", p.summary)
+                            putOptionalString("dietNotes", p.dietNotes)
+                            put(
+                                "medications",
+                                buildJsonArray {
+                                    p.medications.forEach { m ->
+                                        add(
+                                            buildJsonObject {
+                                                put("id", m.id)
+                                                put("name", m.name)
+                                                put("dose", m.dose)
+                                                put("frequency", m.frequency)
+                                                putOptionalString("frequencyLabel", m.frequencyLabel)
+                                                putOptionalString("durationText", m.durationText)
+                                                putOptionalString("endDate", m.endDate)
+                                                putOptionalString("instructions", m.instructions)
+                                                putOptionalString("interactions", m.interactions)
+                                                putOptionalString("stepDownPlan", m.stepDownPlan)
+                                                if (m.takenDates.isNotEmpty()) {
+                                                    putStringList("takenDates", m.takenDates)
+                                                }
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                            put(
+                                "followUps",
+                                buildJsonArray {
+                                    p.followUps.forEach { f ->
+                                        add(
+                                            buildJsonObject {
+                                                put("id", f.id)
+                                                put("title", f.title)
+                                                putOptionalString("dueDate", f.dueDate)
+                                                putOptionalString("timeframeText", f.timeframeText)
+                                                put("category", f.category)
+                                                putOptionalString("notes", f.notes)
+                                                put("completed", f.completed)
+                                                putOptionalString("completedAt", f.completedAt)
+                                            },
+                                        )
+                                    }
+                                },
+                            )
+                            put(
+                                "lifestyleGuidance",
+                                buildJsonArray {
+                                    p.lifestyleGuidance.forEach { add(JsonPrimitive(it)) }
+                                },
+                            )
+                            if (p.labMentions.isNotEmpty()) {
+                                put(
+                                    "labMentions",
+                                    buildJsonArray {
+                                        p.labMentions.forEach { lm ->
+                                            add(
+                                                buildJsonObject {
+                                                    put("name", lm.name)
+                                                    putOptionalDouble("value", lm.value)
+                                                    putOptionalString("valueText", lm.valueText)
+                                                    putOptionalString("unit", lm.unit)
+                                                    put("flag", lm.flag)
+                                                    put("category", lm.category)
+                                                    putOptionalString("note", lm.note)
+                                                },
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
+            },
+        )
+
         val d = profile.deletedIds
         if (
             d.measurements.isNotEmpty() ||
@@ -813,7 +905,8 @@ object VitalisApiClient {
             d.goals.isNotEmpty() ||
             d.labReports.isNotEmpty() ||
             d.regionalHistory.isNotEmpty() ||
-            d.nutritionEntries.isNotEmpty()
+            d.nutritionEntries.isNotEmpty() ||
+            d.carePlans.isNotEmpty()
         ) {
             put(
                 "deletedIds",
@@ -825,6 +918,7 @@ object VitalisApiClient {
                     putStringList("labReports", d.labReports)
                     putStringList("regionalHistory", d.regionalHistory)
                     putStringList("nutritionEntries", d.nutritionEntries)
+                    putStringList("carePlans", d.carePlans)
                 },
             )
         }
@@ -1064,6 +1158,73 @@ object VitalisApiClient {
             )
         }?.sortedBy { it.collectedAt }.orEmpty()
 
+        val carePlans = obj.arrayOrNull("carePlans")?.mapNotNull { el ->
+            val p = el as? JsonObject ?: return@mapNotNull null
+            val id = p.string("id") ?: return@mapNotNull null
+            val sourceTitle = p.string("sourceTitle") ?: "Doctor Message & Care Plan"
+            val messageDate = p.string("messageDate") ?: return@mapNotNull null
+            val medications = p.arrayOrNull("medications")?.mapNotNull { mEl ->
+                val m = mEl as? JsonObject ?: return@mapNotNull null
+                val medId = m.string("id") ?: return@mapNotNull null
+                val name = m.string("name") ?: return@mapNotNull null
+                CareMedication(
+                    id = medId,
+                    name = name,
+                    dose = m.string("dose") ?: "As directed",
+                    frequency = m.string("frequency") ?: "daily",
+                    frequencyLabel = m.string("frequencyLabel"),
+                    durationText = m.string("durationText"),
+                    endDate = m.string("endDate"),
+                    instructions = m.string("instructions"),
+                    interactions = m.string("interactions"),
+                    stepDownPlan = m.string("stepDownPlan"),
+                    takenDates = m.stringList("takenDates"),
+                )
+            }.orEmpty()
+            val followUps = p.arrayOrNull("followUps")?.mapNotNull { fEl ->
+                val f = fEl as? JsonObject ?: return@mapNotNull null
+                val fuId = f.string("id") ?: return@mapNotNull null
+                val title = f.string("title") ?: return@mapNotNull null
+                CareFollowUp(
+                    id = fuId,
+                    title = title,
+                    dueDate = f.string("dueDate"),
+                    timeframeText = f.string("timeframeText"),
+                    category = f.string("category") ?: "action",
+                    notes = f.string("notes"),
+                    completed = f.boolean("completed") == true,
+                    completedAt = f.string("completedAt"),
+                )
+            }.orEmpty()
+            val lifestyleGuidance = p.stringList("lifestyleGuidance")
+            val labMentions = p.arrayOrNull("labMentions")?.mapNotNull { lEl ->
+                val lm = lEl as? JsonObject ?: return@mapNotNull null
+                val name = lm.string("name") ?: return@mapNotNull null
+                CareLabMention(
+                    name = name,
+                    value = lm.double("value"),
+                    valueText = lm.string("valueText"),
+                    unit = lm.string("unit"),
+                    flag = lm.string("flag") ?: "unknown",
+                    category = lm.string("category") ?: "other",
+                    note = lm.string("note"),
+                )
+            }.orEmpty()
+            CarePlanRecord(
+                id = id,
+                sourceTitle = sourceTitle,
+                provider = p.string("provider"),
+                messageDate = messageDate,
+                importedAt = p.string("importedAt").orEmpty(),
+                summary = p.string("summary"),
+                medications = medications,
+                followUps = followUps,
+                lifestyleGuidance = lifestyleGuidance,
+                labMentions = labMentions,
+                dietNotes = p.string("dietNotes"),
+            )
+        }?.sortedWith(compareBy({ it.messageDate }, { it.id })).orEmpty()
+
         val deletedObj = obj.objectOrNull("deletedIds")
         val deletedIds = if (deletedObj != null) {
             DeletedIds(
@@ -1074,6 +1235,7 @@ object VitalisApiClient {
                 labReports = deletedObj.stringList("labReports"),
                 regionalHistory = deletedObj.stringList("regionalHistory"),
                 nutritionEntries = deletedObj.stringList("nutritionEntries"),
+                carePlans = deletedObj.stringList("carePlans"),
             )
         } else {
             DeletedIds()
@@ -1097,6 +1259,7 @@ object VitalisApiClient {
             scans = scans,
             goals = goals,
             labReports = labReports,
+            carePlans = carePlans,
             calibration = calibration,
             habits = habits,
             deletedIds = deletedIds,
