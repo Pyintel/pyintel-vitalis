@@ -8,6 +8,8 @@ import cc.pyintel.vitalis.domain.CareFollowUp
 import cc.pyintel.vitalis.domain.CareLabMention
 import cc.pyintel.vitalis.domain.CareMedication
 import cc.pyintel.vitalis.domain.CarePlanRecord
+import cc.pyintel.vitalis.domain.CycleCheckpoint
+import cc.pyintel.vitalis.domain.CyclePlanConfig
 import cc.pyintel.vitalis.domain.DeletedIds
 import cc.pyintel.vitalis.domain.FoodEntry
 import cc.pyintel.vitalis.domain.GoalMetric
@@ -15,6 +17,7 @@ import cc.pyintel.vitalis.domain.GoalMilestone
 import cc.pyintel.vitalis.domain.HabitDayLog
 import cc.pyintel.vitalis.domain.LabMarkerResult
 import cc.pyintel.vitalis.domain.LabReportRecord
+import cc.pyintel.vitalis.domain.MealTemplate
 import cc.pyintel.vitalis.domain.NutritionConfig
 import cc.pyintel.vitalis.domain.NutritionProfileState
 import cc.pyintel.vitalis.domain.NutritionTargets
@@ -24,6 +27,10 @@ import cc.pyintel.vitalis.domain.ScanAngle
 import cc.pyintel.vitalis.domain.ScanBgModel
 import cc.pyintel.vitalis.domain.ScanCalibration
 import cc.pyintel.vitalis.domain.ScanStorageMode
+import cc.pyintel.vitalis.domain.StepRampPhase
+import cc.pyintel.vitalis.domain.TrainingExercise
+import cc.pyintel.vitalis.domain.TrainingPlanConfig
+import cc.pyintel.vitalis.domain.TrainingRoutineDay
 import cc.pyintel.vitalis.domain.UnitSystem
 import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.domain.VitalisProfile
@@ -671,6 +678,9 @@ object VitalisApiClient {
                                         put("carbsG", e.carbsG)
                                         put("fatG", e.fatG)
                                         putOptionalDouble("fiberG", e.fiberG)
+                                        putOptionalDouble("sodiumMg", e.sodiumMg)
+                                        if (e.dairyTagged != null) put("dairyTagged", e.dairyTagged)
+                                        putOptionalString("templateId", e.templateId)
                                         putOptionalString("loggedAt", e.loggedAt)
                                         if (e.missing.isNotEmpty()) putStringList("missing", e.missing)
                                         putOptionalString("source", e.source)
@@ -679,6 +689,32 @@ object VitalisApiClient {
                             }
                         },
                     )
+                    if (nut.templates.isNotEmpty()) {
+                        put(
+                            "templates",
+                            buildJsonArray {
+                                nut.templates.forEach { t ->
+                                    add(
+                                        buildJsonObject {
+                                            put("id", t.id)
+                                            put("slot", t.slot)
+                                            put("name", t.name)
+                                            put("calories", t.calories)
+                                            put("proteinG", t.proteinG)
+                                            put("carbsG", t.carbsG)
+                                            put("fatG", t.fatG)
+                                            put("fiberG", t.fiberG)
+                                            put("sodiumMg", t.sodiumMg)
+                                            if (t.dairyTagged != null) put("dairyTagged", t.dairyTagged)
+                                            if (t.ironFriendly != null) put("ironFriendly", t.ironFriendly)
+                                            if (t.items.isNotEmpty()) putStringList("items", t.items)
+                                            putOptionalString("notes", t.notes)
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    }
                     putOptionalString("updatedAt", nut.updatedAt)
                 },
             )
@@ -897,6 +933,105 @@ object VitalisApiClient {
             },
         )
 
+        profile.trainingPlan?.let { tp ->
+            put(
+                "trainingPlan",
+                buildJsonObject {
+                    put("id", tp.id)
+                    put("name", tp.name)
+                    put(
+                        "weeklySchedule",
+                        buildJsonArray {
+                            tp.weeklySchedule.forEach { day ->
+                                add(
+                                    buildJsonObject {
+                                        put("id", day.id)
+                                        put("day", day.day)
+                                        put("label", day.label)
+                                        put("title", day.title)
+                                        put("focus", day.focus)
+                                        put("isTrainingDay", day.isTrainingDay)
+                                        putOptionalInt("durationMinutes", day.durationMinutes)
+                                        putOptionalString("notes", day.notes)
+                                        put(
+                                            "exercises",
+                                            buildJsonArray {
+                                                day.exercises.forEach { ex -> add(encodeTrainingExercise(ex)) }
+                                            },
+                                        )
+                                    },
+                                )
+                            }
+                        },
+                    )
+                    put(
+                        "bodyweightBackup",
+                        buildJsonArray {
+                            tp.bodyweightBackup.forEach { ex -> add(encodeTrainingExercise(ex)) }
+                        },
+                    )
+                    putOptionalString("notes", tp.notes)
+                    putOptionalString("updatedAt", tp.updatedAt)
+                },
+            )
+        }
+
+        profile.cyclePlan?.let { cp ->
+            put(
+                "cyclePlan",
+                buildJsonObject {
+                    put("id", cp.id)
+                    put("startDate", cp.startDate)
+                    put("endDate", cp.endDate)
+                    put("gymStartDate", cp.gymStartDate)
+                    put("startWeightKg", cp.startWeightKg)
+                    put("milestoneMinKg", cp.milestoneMinKg)
+                    put("milestoneMaxKg", cp.milestoneMaxKg)
+                    put("longTermGoalKg", cp.longTermGoalKg)
+                    put("targetWeeklyLossPctMin", cp.targetWeeklyLossPctMin)
+                    put("targetWeeklyLossPctMax", cp.targetWeeklyLossPctMax)
+                    put(
+                        "stepRampPhases",
+                        buildJsonArray {
+                            cp.stepRampPhases.forEach { p ->
+                                add(
+                                    buildJsonObject {
+                                        put("id", p.id)
+                                        put("label", p.label)
+                                        put("startWeek", p.startWeek)
+                                        put("endWeek", p.endWeek)
+                                        put("minSteps", p.minSteps)
+                                        put("maxSteps", p.maxSteps)
+                                        putOptionalString("notes", p.notes)
+                                    },
+                                )
+                            }
+                        },
+                    )
+                    put("sodiumCapMg", cp.sodiumCapMg)
+                    put(
+                        "checkpoints",
+                        buildJsonArray {
+                            cp.checkpoints.forEach { c ->
+                                add(
+                                    buildJsonObject {
+                                        put("id", c.id)
+                                        put("title", c.title)
+                                        put("dueDate", c.dueDate)
+                                        put("category", c.category)
+                                        putOptionalString("provider", c.provider)
+                                        putOptionalString("notes", c.notes)
+                                    },
+                                )
+                            }
+                        },
+                    )
+                    putOptionalString("notes", cp.notes)
+                    putOptionalString("updatedAt", cp.updatedAt)
+                },
+            )
+        }
+
         val d = profile.deletedIds
         if (
             d.measurements.isNotEmpty() ||
@@ -1034,14 +1169,38 @@ object VitalisApiClient {
                     carbsG = e.double("carbsG") ?: 0.0,
                     fatG = e.double("fatG") ?: 0.0,
                     fiberG = e.double("fiberG"),
+                    sodiumMg = e.double("sodiumMg"),
+                    dairyTagged = e.boolean("dairyTagged"),
+                    templateId = e.string("templateId"),
                     loggedAt = e.string("loggedAt"),
                     missing = e.stringList("missing"),
                     source = e.string("source"),
                 )
             }.orEmpty()
+            val templates = nutritionObj.arrayOrNull("templates")?.mapNotNull { el ->
+                val t = el as? JsonObject ?: return@mapNotNull null
+                val id = t.string("id") ?: return@mapNotNull null
+                val name = t.string("name") ?: return@mapNotNull null
+                MealTemplate(
+                    id = id,
+                    slot = t.string("slot") ?: "Meal",
+                    name = name,
+                    calories = t.double("calories") ?: 0.0,
+                    proteinG = t.double("proteinG") ?: 0.0,
+                    carbsG = t.double("carbsG") ?: 0.0,
+                    fatG = t.double("fatG") ?: 0.0,
+                    fiberG = t.double("fiberG") ?: 0.0,
+                    sodiumMg = t.double("sodiumMg") ?: 0.0,
+                    dairyTagged = t.boolean("dairyTagged"),
+                    ironFriendly = t.boolean("ironFriendly"),
+                    items = t.stringList("items"),
+                    notes = t.string("notes"),
+                )
+            }.orEmpty()
             NutritionProfileState(
                 config = config,
                 entries = entries,
+                templates = templates,
                 updatedAt = nutritionObj.string("updatedAt"),
             )
         } else {
@@ -1225,6 +1384,90 @@ object VitalisApiClient {
             )
         }?.sortedWith(compareBy({ it.messageDate }, { it.id })).orEmpty()
 
+        val trainingPlan = obj.objectOrNull("trainingPlan")?.let { tp ->
+            val id = tp.string("id") ?: "training-plan"
+            val name = tp.string("name") ?: "Training Plan"
+            val weeklySchedule = tp.arrayOrNull("weeklySchedule")?.mapNotNull { el ->
+                val d = el as? JsonObject ?: return@mapNotNull null
+                val dayId = d.string("id") ?: return@mapNotNull null
+                val day = d.string("day") ?: return@mapNotNull null
+                val exercises = d.arrayOrNull("exercises")?.mapNotNull { exEl ->
+                    decodeTrainingExercise(exEl as? JsonObject)
+                }.orEmpty()
+                TrainingRoutineDay(
+                    id = dayId,
+                    day = day,
+                    label = d.string("label") ?: day,
+                    title = d.string("title") ?: day,
+                    focus = d.string("focus").orEmpty(),
+                    isTrainingDay = d.boolean("isTrainingDay") ?: exercises.isNotEmpty(),
+                    durationMinutes = d.int("durationMinutes"),
+                    notes = d.string("notes"),
+                    exercises = exercises,
+                )
+            }.orEmpty()
+            val bodyweightBackup = tp.arrayOrNull("bodyweightBackup")?.mapNotNull { exEl ->
+                decodeTrainingExercise(exEl as? JsonObject)
+            }.orEmpty()
+            TrainingPlanConfig(
+                id = id,
+                name = name,
+                weeklySchedule = weeklySchedule,
+                bodyweightBackup = bodyweightBackup,
+                notes = tp.string("notes"),
+                updatedAt = tp.string("updatedAt"),
+            )
+        }
+
+        val cyclePlan = obj.objectOrNull("cyclePlan")?.let { cp ->
+            val startDate = cp.string("startDate") ?: return@let null
+            val endDate = cp.string("endDate") ?: return@let null
+            val phases = cp.arrayOrNull("stepRampPhases")?.mapNotNull { el ->
+                val p = el as? JsonObject ?: return@mapNotNull null
+                val pId = p.string("id") ?: return@mapNotNull null
+                StepRampPhase(
+                    id = pId,
+                    label = p.string("label") ?: "",
+                    startWeek = p.int("startWeek") ?: 1,
+                    endWeek = p.int("endWeek") ?: 1,
+                    minSteps = p.int("minSteps") ?: 6000,
+                    maxSteps = p.int("maxSteps") ?: 6000,
+                    notes = p.string("notes"),
+                )
+            }.orEmpty()
+            val checkpoints = cp.arrayOrNull("checkpoints")?.mapNotNull { el ->
+                val c = el as? JsonObject ?: return@mapNotNull null
+                val cId = c.string("id") ?: return@mapNotNull null
+                val title = c.string("title") ?: return@mapNotNull null
+                val dueDate = c.string("dueDate") ?: return@mapNotNull null
+                CycleCheckpoint(
+                    id = cId,
+                    title = title,
+                    dueDate = dueDate,
+                    category = c.string("category") ?: "milestone",
+                    provider = c.string("provider"),
+                    notes = c.string("notes"),
+                )
+            }.orEmpty()
+            CyclePlanConfig(
+                id = cp.string("id") ?: "cycle-plan",
+                startDate = startDate,
+                endDate = endDate,
+                gymStartDate = cp.string("gymStartDate") ?: startDate,
+                startWeightKg = cp.double("startWeightKg") ?: 0.0,
+                milestoneMinKg = cp.double("milestoneMinKg") ?: 0.0,
+                milestoneMaxKg = cp.double("milestoneMaxKg") ?: 0.0,
+                longTermGoalKg = cp.double("longTermGoalKg") ?: 0.0,
+                targetWeeklyLossPctMin = cp.double("targetWeeklyLossPctMin") ?: 0.5,
+                targetWeeklyLossPctMax = cp.double("targetWeeklyLossPctMax") ?: 1.0,
+                stepRampPhases = phases,
+                sodiumCapMg = cp.int("sodiumCapMg") ?: 2000,
+                checkpoints = checkpoints,
+                notes = cp.string("notes"),
+                updatedAt = cp.string("updatedAt"),
+            )
+        }
+
         val deletedObj = obj.objectOrNull("deletedIds")
         val deletedIds = if (deletedObj != null) {
             DeletedIds(
@@ -1260,6 +1503,8 @@ object VitalisApiClient {
             goals = goals,
             labReports = labReports,
             carePlans = carePlans,
+            trainingPlan = trainingPlan,
+            cyclePlan = cyclePlan,
             calibration = calibration,
             habits = habits,
             deletedIds = deletedIds,
@@ -1368,6 +1613,39 @@ object VitalisApiClient {
     private fun ScanBgModel.toWireValue(): String = when (this) {
         ScanBgModel.PLAY_SERVICES -> "play_services"
         ScanBgModel.TFLITE -> "tflite"
+    }
+
+    private fun encodeTrainingExercise(ex: TrainingExercise): JsonObject = buildJsonObject {
+        put("id", ex.id)
+        put("name", ex.name)
+        put("zone", ex.zone.toWireValue())
+        put("targetSets", ex.targetSets)
+        put("repRange", ex.repRange)
+        put("restSeconds", ex.restSeconds)
+        if (ex.substitutes.isNotEmpty()) putStringList("substitutes", ex.substitutes)
+        put("formCues", ex.formCues)
+        put("rirTarget", ex.rirTarget)
+        putOptionalString("loadType", ex.loadType)
+        putOptionalDouble("defaultWeightKg", ex.defaultWeightKg)
+    }
+
+    private fun decodeTrainingExercise(ex: JsonObject?): TrainingExercise? {
+        if (ex == null) return null
+        val id = ex.string("id") ?: return null
+        val name = ex.string("name") ?: return null
+        return TrainingExercise(
+            id = id,
+            name = name,
+            zone = parseBodyZone(ex.string("zone")),
+            targetSets = ex.int("targetSets") ?: 3,
+            repRange = ex.string("repRange") ?: "8-12",
+            restSeconds = ex.int("restSeconds") ?: 90,
+            substitutes = ex.stringList("substitutes"),
+            formCues = ex.string("formCues").orEmpty(),
+            rirTarget = ex.string("rirTarget") ?: "1-2 RIR",
+            loadType = ex.string("loadType"),
+            defaultWeightKg = ex.double("defaultWeightKg"),
+        )
     }
 
     private fun BodyZone.toWireValue(): String = when (this) {

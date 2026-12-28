@@ -201,6 +201,9 @@ export interface FoodEntry {
   carbsG: number;
   fatG: number;
   fiberG?: number;
+  sodiumMg?: number;
+  dairyTagged?: boolean;
+  templateId?: string;
   /** Optional ISO timestamp when the food was logged/eaten. */
   loggedAt?: string;
   /** Nutrients the data source did not provide (logged as 0, never estimated). */
@@ -208,9 +211,100 @@ export interface FoodEntry {
   source?: string;
 }
 
+export interface MealTemplate {
+  id: string;
+  slot: string; // e.g. 'Meal 1', 'Meal 2', 'Meal 3', 'Post-Workout'
+  name: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  fiberG: number;
+  sodiumMg: number;
+  dairyTagged?: boolean;
+  ironFriendly?: boolean;
+  items: string[];
+  notes?: string;
+}
+
 export interface NutritionProfileState {
   config?: NutritionConfig | null;
   entries?: FoodEntry[];
+  templates?: MealTemplate[];
+  updatedAt?: string;
+}
+
+export type TrainingLoadType = 'upper' | 'lower' | 'core' | 'bodyweight';
+
+export interface TrainingExercise {
+  id: string;
+  name: string;
+  zone: BodyRegionId;
+  targetSets: number;
+  repRange: string; // e.g. '8-12', '10-15', '30-45s'
+  restSeconds: number;
+  substitutes: string[];
+  formCues: string;
+  rirTarget: string; // e.g. '1-2 RIR'
+  loadType?: TrainingLoadType;
+  defaultWeightKg?: number;
+}
+
+export interface TrainingRoutineDay {
+  id: string;
+  day: string; // e.g. 'Mon', 'Tue', ..., 'Sun'
+  label: string; // e.g. 'Workout A', 'Zone 2 Walk', 'Rest + Vitamin D3'
+  title: string;
+  focus: string;
+  isTrainingDay: boolean;
+  durationMinutes?: number;
+  notes?: string;
+  exercises: TrainingExercise[];
+}
+
+export interface TrainingPlanConfig {
+  id: string;
+  name: string;
+  weeklySchedule: TrainingRoutineDay[];
+  bodyweightBackup: TrainingExercise[];
+  notes?: string;
+  updatedAt?: string;
+}
+
+export interface StepRampPhase {
+  id: string;
+  label: string;
+  startWeek: number;
+  endWeek: number;
+  minSteps: number;
+  maxSteps: number;
+  notes?: string;
+}
+
+export interface CycleCheckpoint {
+  id: string;
+  title: string;
+  dueDate: string; // ISO date YYYY-MM-DD
+  category: 'lab' | 'medication' | 'milestone' | 'other';
+  provider?: string;
+  notes?: string;
+}
+
+export interface CyclePlanConfig {
+  id: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  gymStartDate: string; // YYYY-MM-DD
+  startWeightKg: number;
+  milestoneMinKg: number;
+  milestoneMaxKg: number;
+  longTermGoalKg: number;
+  targetWeeklyLossPctMin: number;
+  targetWeeklyLossPctMax: number;
+  stepRampPhases: StepRampPhase[];
+  sodiumCapMg: number;
+  checkpoints: CycleCheckpoint[];
+  notes?: string;
   updatedAt?: string;
 }
 
@@ -291,6 +385,8 @@ export interface VitalisProfile {
   goals: GoalMilestone[];
   labReports?: LabReportRecord[];
   carePlans?: CarePlanRecord[];
+  trainingPlan?: TrainingPlanConfig | null;
+  cyclePlan?: CyclePlanConfig | null;
   calibration?: ScanCalibration;
   privacyPinHash?: string | null;
   scanStorageMode?: ScanStorageMode;

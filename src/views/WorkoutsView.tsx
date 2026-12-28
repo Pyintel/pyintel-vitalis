@@ -1,8 +1,28 @@
-import React, { useMemo, useState } from 'react';
-import { Dumbbell, Plus, Trash2, Trophy } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { PlanAiImporter } from '../components/PlanAiImporter';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  CalendarDays,
+  CheckCircle2,
+  Dumbbell,
+  Footprints,
+  Luggage,
+  Play,
+  Plus,
+  ShieldCheck,
+  Sun,
+  Trash2,
+  Trophy,
+} from 'lucide-react';
 import { useHealth } from '../context/HealthContext';
-import type { BodyRegionId } from '../types/health';
+import type { BodyRegionId, TrainingExercise, TrainingRoutineDay } from '../types/health';
 import { estimateOneRepMaxKg, kgToLbs, lbsToKg } from '../utils/bmiMath';
+import { getDeloadSafetyStatus, getDoubleProgressionHint } from '../utils/planHelpers';
+import {
+  buildTrainingPlanPrompt,
+  parseTrainingPlanOrBundleJson,
+} from '../utils/planImport';
 
 const ZONE_OPTIONS: Array<{ id: BodyRegionId; label: string }> = [
   { id: 'chest', label: 'Chest / Push' },
@@ -29,9 +49,61 @@ function getLocalDateIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+function getTodayShortDay(): string {
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  return days[new Date().getDay()] ?? 'Mon';
+}
+
+function parseStarterReps(repRange: string): number {
+  const rangeMatch = /^(\d+)\s*[-–—]\s*(\d+)$/.exec(repRange.trim());
+  if (rangeMatch) {
+    const min = Number(rangeMatch[1]);
+    if (Number.isFinite(min) && min > 0) return min;
+  }
+  const singleMatch = /^(\d+)/.exec(repRange.trim());
+  if (singleMatch) {
+    const n = Number(singleMatch[1]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 10;
+}
+
+function findLastWeightKg(
+  exercise: TrainingExercise,
+  workouts: Array<{ exercise: string; weightKg: number }>
+): number {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const names = new Set([exercise.name, ...exercise.substitutes].map(norm));
+  for (let i = workouts.length - 1; i >= 0; i -= 1) {
+    if (names.has(norm(workouts[i].exercise))) {
+      return workouts[i].weightKg;
+    }
+  }
+  return exercise.defaultWeightKg ?? 0;
+}
+
+function getDayIcon(day: TrainingRoutineDay) {
+  if (day.isTrainingDay) return Dumbbell;
+  if (day.day === 'Sun' || day.label.toLowerCase().includes('vitamin d')) return Sun;
+  return Footprints;
+}
+
+const BODYWEIGHT_TAB_ID = '__bodyweight_backup__';
+
 export function WorkoutsView() {
-  const { profile, addWorkoutSet, deleteWorkoutSet } = useHealth();
+  const {
+    profile,
+    addWorkoutSet,
+    deleteWorkoutSet,
+    updateTrainingPlan,
+    updateCyclePlan,
+    updateMealTemplates,
+    updateNutritionConfig,
+  } = useHealth();
   const isImperial = profile.unitSystem === 'imperial';
+  const trainingPlan = profile.trainingPlan ?? null;
+
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const [date, setDate] = useState(getLocalDateIso);
   const [exercise, setExercise] = useState('');
@@ -40,6 +112,36 @@ export function WorkoutsView() {
   const [reps, setReps] = useState('8');
   const [sets, setSets] = useState('3');
   const [rpe, setRpe] = useState('');
+
+  const [dizzyOrFatigued, setDizzyOrFatigued] = useState(false);
+  const [templateConfirm, setTemplateConfirm] = useState<string | null>(null);
+  const [selectedDayId, setSelectedDayId] = useState<string>(() => {
+    const today = getTodayShortDay();
+    const match = profile.trainingPlan?.weeklySchedule.find((d) => d.day === today);
+    return match?.id ?? profile.trainingPlan?.weeklySchedule[0]?.id ?? '';
+  });
+
+  const activeDay = useMemo(() => {
+    if (!trainingPlan || selectedDayId === BODYWEIGHT_TAB_ID) return null;
+    return (
+      trainingPlan.weeklySchedule.find((d) => d.id === selectedDayId) ??
+      trainingPlan.weeklySchedule[0] ??
+      null
+    );
+  }, [selectedDayId, trainingPlan]);
+
+  const isBodyweightTab = Boolean(trainingPlan && selectedDayId === BODYWEIGHT_TAB_ID);
+
+  const displayedExercises = useMemo<TrainingExercise[]>(() => {
+    if (!trainingPlan) return [];
+    if (isBodyweightTab) return trainingPlan.bodyweightBackup;
+    return activeDay?.exercises ?? [];
+  }, [activeDay, isBodyweightTab, trainingPlan]);
+
+  const deloadStatus = useMemo(
+    () => getDeloadSafetyStatus(profile.workouts, { dizzyOrFatigued }),
+    [profile.workouts, dizzyOrFatigued]
+  );
 
   const totalSets = useMemo(
     () => profile.workouts.reduce((acc, w) => acc + w.sets, 0),
@@ -59,6 +161,94 @@ export function WorkoutsView() {
     }
     return best;
   }, [profile.workouts]);
+
+  const trainingPlanPrompt = useMemo(
+    () =>
+      buildTrainingPlanPrompt({
+        currentPlan: trainingPlan,
+        currentCycle: profile.cyclePlan ?? null,
+      }),
+    [profile.cyclePlan, trainingPlan]
+  );
+
+  function handlePreviewTrainingPlan(raw: string) {
+    const res = parseTrainingPlanOrBundleJson(raw);
+    if (!res.ok) return res;
+    const { bundle } = res;
+    const parts: string[] = [];
+    if (bundle.trainingPlan) {
+      parts.push(
+        `${bundle.trainingPlan.name} (${bundle.trainingPlan.weeklySchedule.length} days, ${bundle.trainingPlan.bodyweightBackup.length} backup moves)`
+      );
+    }
+    if (bundle.cyclePlan) {
+      parts.push(`cycle plan ${bundle.cyclePlan.startDate} → ${bundle.cyclePlan.endDate}`);
+    }
+    if (bundle.mealTemplates) {
+      parts.push(`${bundle.mealTemplates.length} meal templates`);
+    }
+    return {
+      ok: true as const,
+      summary: parts.join(' · '),
+      onConfirm: () => {
+        if (bundle.trainingPlan) {
+          updateTrainingPlan(bundle.trainingPlan);
+          setSelectedDayId(bundle.trainingPlan.weeklySchedule[0]?.id ?? '');
+        }
+        if (bundle.cyclePlan) updateCyclePlan(bundle.cyclePlan);
+        if (bundle.mealTemplates) updateMealTemplates(bundle.mealTemplates);
+        if (bundle.nutritionConfig) updateNutritionConfig(bundle.nutritionConfig);
+      },
+    };
+  }
+
+  function handlePrefillExercise(ex: TrainingExercise, overrideName?: string) {
+    const lastKg = findLastWeightKg(ex, profile.workouts);
+    const hint = getDoubleProgressionHint(ex, profile.workouts);
+    const suggestedKg = hint.ready && hint.incrementKg > 0 ? lastKg + hint.incrementKg : lastKg;
+    setExercise(overrideName ?? ex.name);
+    setZone(ex.zone);
+    setSets(String(ex.targetSets));
+    setReps(String(parseStarterReps(ex.repRange)));
+    setLoadInput(
+      suggestedKg > 0
+        ? String(isImperial ? Math.round(kgToLbs(suggestedKg)) : Math.round(suggestedKg * 10) / 10)
+        : ''
+    );
+    setRpe('8');
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  function handleStartWorkoutFromTemplate() {
+    if (displayedExercises.length === 0) return;
+    const templateLabel = isBodyweightTab
+      ? 'Travel / Bodyweight Backup'
+      : activeDay?.label ?? 'Template';
+
+    for (const ex of displayedExercises) {
+      const lastKg = isBodyweightTab ? 0 : findLastWeightKg(ex, profile.workouts);
+      const hint = getDoubleProgressionHint(ex, profile.workouts);
+      const suggestedKg =
+        isBodyweightTab || ex.loadType === 'bodyweight'
+          ? 0
+          : hint.ready && hint.incrementKg > 0
+            ? lastKg + hint.incrementKg
+            : lastKg;
+      addWorkoutSet({
+        recordedAt: date,
+        exercise: ex.name,
+        zone: ex.zone,
+        weightKg: suggestedKg,
+        reps: parseStarterReps(ex.repRange),
+        sets: ex.targetSets,
+        notes: `${templateLabel} · ${ex.repRange} · ${ex.rirTarget}`,
+      });
+    }
+
+    setTemplateConfirm(
+      `Added ${displayedExercises.length} exercises from ${templateLabel} to ${date}. Adjust loads or reps in the log below anytime.`
+    );
+  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -135,9 +325,321 @@ export function WorkoutsView() {
         </div>
       </div>
 
+      {/* Deload / Safety Banner (Hemoglobin Recovery Context) */}
+      <div
+        className={`rounded-[24px] p-5 border flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${
+          deloadStatus.severity === 'warning'
+            ? 'bg-error-container/40 border-error/40 text-on-surface'
+            : deloadStatus.severity === 'caution'
+              ? 'bg-amber-500/10 border-amber-500/40 text-on-surface'
+              : 'bg-surface-container-lowest border-outline-variant/30 shadow-[var(--shadow-card)]'
+        }`}
+      >
+        <div className="flex items-start gap-3">
+          <div
+            className={`p-2 rounded-2xl shrink-0 ${
+              deloadStatus.severity === 'warning'
+                ? 'bg-error/15 text-error'
+                : deloadStatus.severity === 'caution'
+                  ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                  : 'bg-primary/10 text-primary'
+            }`}
+          >
+            {deloadStatus.shouldDeload ? (
+              <AlertTriangle className="w-5 h-5" />
+            ) : (
+              <ShieldCheck className="w-5 h-5" />
+            )}
+          </div>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-bold text-on-surface">{deloadStatus.title}</h2>
+              {deloadStatus.regressingSessions > 0 && (
+                <span className="font-data text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-200">
+                  {deloadStatus.regressingSessions} regressing session
+                  {deloadStatus.regressingSessions === 1 ? '' : 's'}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-on-surface-variant leading-relaxed">{deloadStatus.message}</p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setDizzyOrFatigued((prev) => !prev)}
+          aria-pressed={dizzyOrFatigued}
+          className={`shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+            dizzyOrFatigued
+              ? 'bg-error text-on-error border-error shadow-sm'
+              : 'bg-surface-container-low hover:bg-surface-container text-on-surface border-outline-variant/40'
+          }`}
+        >
+          <AlertTriangle className="w-3.5 h-3.5" />
+          <span>{dizzyOrFatigued ? 'Safety Pause Active' : 'Dizzy / Fatigued?'}</span>
+        </button>
+      </div>
+
+      {/* Universal AI Training Plan Designer & JSON Importer */}
+      <PlanAiImporter
+        title="Training Plan — Design with AI & Import JSON"
+        subtitle="Copy the prompt into any AI chatbot, decide your split and optional 90-day cycle together, then paste or upload the .json file."
+        promptText={trainingPlanPrompt}
+        placeholder='Paste JSON returned by your AI chatbot (e.g. { "schemaVersion": 1, "type": "vitalis_training_plan", "trainingPlan": { ... } })'
+        exportFilename={trainingPlan ? 'vitalis-training-plan.json' : undefined}
+        exportPayload={
+          trainingPlan
+            ? {
+                schemaVersion: 1,
+                type: 'vitalis_training_plan',
+                trainingPlan,
+                ...(profile.cyclePlan ? { cyclePlan: profile.cyclePlan } : {}),
+              }
+            : undefined
+        }
+        defaultOpen={!trainingPlan}
+        onPreview={handlePreviewTrainingPlan}
+      />
+
+      {/* Training Plan / Routine Templates Section */}
+      {trainingPlan && (
+        <section className="bg-surface-container-lowest p-6 rounded-[24px] shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/20 space-y-5">
+          <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-widest text-primary">
+                <CalendarDays className="w-3.5 h-3.5" />
+                <span>Training Plan &amp; Routine Templates</span>
+              </div>
+              <h2 className="text-lg font-bold text-on-surface">{trainingPlan.name}</h2>
+              {trainingPlan.notes && (
+                <p className="text-xs text-on-surface-variant leading-relaxed max-w-3xl">
+                  {trainingPlan.notes}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedDayId(BODYWEIGHT_TAB_ID);
+                setTemplateConfirm(null);
+              }}
+              className={`shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+                isBodyweightTab
+                  ? 'bg-primary text-on-primary border-primary shadow-sm'
+                  : 'bg-surface-container-low hover:bg-surface-container text-on-surface border-outline-variant/40'
+              }`}
+            >
+              <Luggage className="w-3.5 h-3.5" />
+              <span>Travel / Bodyweight Backup</span>
+            </button>
+          </div>
+
+          {/* Mon–Sun Weekly Split Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+            {trainingPlan.weeklySchedule.map((day) => {
+              const Icon = getDayIcon(day);
+              const isSelected = !isBodyweightTab && activeDay?.id === day.id;
+              const isToday = day.day === getTodayShortDay();
+              return (
+                <button
+                  key={day.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedDayId(day.id);
+                    setTemplateConfirm(null);
+                  }}
+                  className={`text-left p-3 rounded-2xl border transition-all cursor-pointer flex flex-col gap-1.5 ${
+                    isSelected
+                      ? 'bg-primary/10 border-primary shadow-sm'
+                      : 'bg-surface-container-low/70 hover:bg-surface-container border-outline-variant/30'
+                  }`}
+                >
+                  <div className="flex items-center justify-between w-full">
+                    <span className="font-data text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
+                      {day.day}
+                      {isToday ? ' · Today' : ''}
+                    </span>
+                    <Icon
+                      className={`w-3.5 h-3.5 ${
+                        day.isTrainingDay
+                          ? 'text-primary'
+                          : day.day === 'Sun'
+                            ? 'text-amber-500'
+                            : 'text-secondary'
+                      }`}
+                    />
+                  </div>
+                  <div className="text-xs font-bold text-on-surface leading-snug">{day.label}</div>
+                  <div className="font-data text-[11px] text-on-surface-variant">
+                    {day.exercises.length > 0
+                      ? `${day.exercises.length} exercises`
+                      : day.durationMinutes
+                        ? `${day.durationMinutes} min`
+                        : 'Recovery'}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Routine Day or Travel Backup Detail */}
+          <div className="rounded-2xl bg-surface-container-low/60 border border-outline-variant/30 p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-bold text-on-surface">
+                    {isBodyweightTab
+                      ? 'Travel / Closed-Gym Bodyweight Backup'
+                      : `${activeDay?.day}: ${activeDay?.title}`}
+                  </h3>
+                  {!isBodyweightTab && activeDay?.durationMinutes && (
+                    <span className="font-data text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-surface-container text-on-surface-variant">
+                      ~{activeDay.durationMinutes} min
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-on-surface-variant">
+                  {isBodyweightTab
+                    ? 'Full-body zero-equipment session when traveling or the gym is closed. Maintain clean tempo and 1–2 RIR.'
+                    : `${activeDay?.focus ?? ''}${activeDay?.notes ? ` — ${activeDay.notes}` : ''}`}
+                </p>
+              </div>
+
+              {displayedExercises.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleStartWorkoutFromTemplate}
+                  className="shrink-0 inline-flex items-center justify-center gap-2 rounded-full bg-secondary hover:bg-primary px-5 py-2.5 text-xs font-semibold text-on-secondary shadow-[var(--shadow-cta)] transition-all cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Start Workout from Template</span>
+                </button>
+              )}
+            </div>
+
+            {templateConfirm && (
+              <div className="flex items-center gap-2 rounded-2xl bg-primary/10 border border-primary/25 px-4 py-2.5 text-xs font-semibold text-primary">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{templateConfirm}</span>
+              </div>
+            )}
+
+            {displayedExercises.length === 0 ? (
+              <div className="rounded-2xl bg-surface-container-lowest border border-outline-variant/25 p-5 flex items-start gap-3">
+                {activeDay?.day === 'Sun' ? (
+                  <Sun className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                ) : (
+                  <Footprints className="w-5 h-5 text-secondary shrink-0 mt-0.5" />
+                )}
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-on-surface">
+                    {activeDay?.label ?? 'Recovery Day'}
+                  </p>
+                  <p className="text-xs text-on-surface-variant leading-relaxed">
+                    {activeDay?.notes ||
+                      'Light aerobic movement and mobility to support recovery and daily step targets.'}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                {displayedExercises.map((ex) => {
+                  const hint = getDoubleProgressionHint(ex, profile.workouts);
+                  const incrementLabel = isImperial
+                    ? `+${hint.incrementLb} lb`
+                    : `+${hint.incrementKg} kg`;
+                  return (
+                    <div
+                      key={ex.id}
+                      className="rounded-2xl bg-surface-container-lowest border border-outline-variant/25 p-4 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-on-surface">{ex.name}</span>
+                            <span className="inline-flex rounded-full bg-surface-container-low px-2 py-0.5 text-[10px] font-semibold capitalize text-primary">
+                              {ex.zone}
+                            </span>
+                            {ex.loadType && (
+                              <span className="inline-flex rounded-full bg-surface-container px-2 py-0.5 text-[10px] font-semibold capitalize text-on-surface-variant">
+                                {ex.loadType}
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-data text-xs text-on-surface-variant">
+                            {ex.targetSets} sets · {ex.repRange} · Rest {ex.restSeconds}s ·{' '}
+                            {ex.rirTarget}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handlePrefillExercise(ex)}
+                          className="shrink-0 px-3 py-1 rounded-full bg-surface-container-low hover:bg-surface-container text-[11px] font-semibold text-primary transition-colors cursor-pointer"
+                        >
+                          Log set
+                        </button>
+                      </div>
+
+                      {/* Double Progression Hint */}
+                      <div
+                        className={`flex items-start gap-2 rounded-xl px-3 py-2 text-[11px] leading-snug ${
+                          hint.ready
+                            ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-200 border border-emerald-500/30'
+                            : 'bg-surface-container-low text-on-surface-variant'
+                        }`}
+                      >
+                        {hint.ready ? (
+                          <ArrowUpRight className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        ) : (
+                          <Dumbbell className="w-3.5 h-3.5 shrink-0 mt-0.5 opacity-70" />
+                        )}
+                        <div>
+                          {hint.ready && hint.incrementLb > 0 && (
+                            <span className="font-data font-bold mr-1">
+                              Progression Ready ({incrementLabel}):
+                            </span>
+                          )}
+                          <span>{hint.message}</span>
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-on-surface-variant">
+                        <span className="font-semibold text-on-surface">Cue:</span> {ex.formCues}
+                      </p>
+
+                      {ex.substitutes.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <span className="text-[11px] font-semibold text-on-surface-variant">
+                            Subs:
+                          </span>
+                          {ex.substitutes.map((subName) => (
+                            <button
+                              key={subName}
+                              type="button"
+                              onClick={() => handlePrefillExercise(ex, subName)}
+                              title={`Prefill logger with ${subName}`}
+                              className="px-2.5 py-0.5 rounded-full bg-surface-container-low hover:bg-surface-container text-[11px] font-medium text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
+                            >
+                              {subName}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* Main Split: Set Logger (5 cols) + Workout History Ledger (7 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <form
+          ref={formRef}
           onSubmit={handleSubmit}
           className="lg:col-span-5 bg-surface-container-lowest p-6 rounded-[24px] shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/20 space-y-4"
         >

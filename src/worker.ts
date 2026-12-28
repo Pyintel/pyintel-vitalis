@@ -75,6 +75,7 @@ interface WorkerEnv {
   PYINTEL_REDIRECT_URI?: string;
   PYINTEL_CASDOOR_ORG?: string;
   PYINTEL_CASDOOR_APP?: string;
+  MCP_ALLOW_API_KEY_WRITE?: string;
 }
 
 interface VerifiedUser {
@@ -127,6 +128,8 @@ const ALLOWED_PROFILE_KEYS = new Set<string>([
   'goals',
   'labReports',
   'carePlans',
+  'trainingPlan',
+  'cyclePlan',
   'calibration',
   'privacyPinHash',
   'scanStorageMode',
@@ -853,10 +856,15 @@ export default {
           );
         }
 
+        const canWrite =
+          user.authMethod === 'pyintel_sso' ||
+          (user.authMethod === 'api_key' && env.MCP_ALLOW_API_KEY_WRITE === 'true');
+
         const outcome = await handleMcpJsonRpcPayload(rpcPayload, {
           user,
           appOrigin,
           issuer,
+          canWrite,
           loadProfile: async () => {
             const row = await env.VITALIS_DB.prepare(
               'SELECT profile_json, updated_at, version FROM vitalis_profiles WHERE sub = ?'
@@ -872,6 +880,43 @@ export default {
               version: typeof row.version === 'number' ? row.version : 1,
             };
           },
+          saveProfile: canWrite
+            ? async (nextProfile, expectedVersion) => {
+                const sanitized = sanitizeProfileForCloud(nextProfile);
+                const serialized = JSON.stringify(sanitized);
+                if (containsDataImage(serialized)) {
+                  return { ok: false, error: 'Image data URLs are not allowed in cloud sync.' };
+                }
+                if (new TextEncoder().encode(serialized).byteLength > MAX_PROFILE_BYTES) {
+                  return { ok: false, error: 'Profile payload too large (max 512 KB).' };
+                }
+                const nowIso = new Date().toISOString();
+                if (expectedVersion === null) {
+                  const inserted = await env.VITALIS_DB.prepare(
+                    `INSERT INTO vitalis_profiles (sub, profile_json, updated_at, version)
+                     VALUES (?, ?, ?, 1)
+                     ON CONFLICT(sub) DO NOTHING`
+                  )
+                    .bind(user.sub, serialized, nowIso)
+                    .run();
+                  if ((inserted.meta?.changes ?? 0) === 0) {
+                    return { ok: false, conflict: true, error: 'Profile version conflict. Please retry.' };
+                  }
+                  return { ok: true, updatedAt: nowIso, version: 1 };
+                }
+                const updated = await env.VITALIS_DB.prepare(
+                  `UPDATE vitalis_profiles
+                   SET profile_json = ?, updated_at = ?, version = version + 1
+                   WHERE sub = ? AND version = ?`
+                )
+                  .bind(serialized, nowIso, user.sub, expectedVersion)
+                  .run();
+                if ((updated.meta?.changes ?? 0) === 0) {
+                  return { ok: false, conflict: true, error: 'Profile version conflict. Please retry.' };
+                }
+                return { ok: true, updatedAt: nowIso, version: expectedVersion + 1 };
+              }
+            : undefined,
         });
 
         if (outcome.status === 202 || outcome.body === null) {

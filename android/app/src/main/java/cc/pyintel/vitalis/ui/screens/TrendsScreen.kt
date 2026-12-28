@@ -33,9 +33,11 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SyncProblem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -43,6 +45,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -73,6 +76,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.pyintel.vitalis.domain.BodyMeasurement
+import cc.pyintel.vitalis.domain.CyclePlanConfig
+import cc.pyintel.vitalis.domain.PlanHelper
 import cc.pyintel.vitalis.domain.RegionalBiometricsEntry
 import cc.pyintel.vitalis.domain.UnitSystem
 import cc.pyintel.vitalis.domain.VitalisMath
@@ -277,6 +282,26 @@ fun TrendsScreen(
 
     val sleepCorrelation = remember(profile.regionalHistory, profile.measurements) {
         VitalisMath.computeSleepVitalsCorrelation(profile.regionalHistory, profile.measurements)
+    }
+
+    val cyclePlan = profile.cyclePlan
+    val cycleStatus = remember(cyclePlan) {
+        cyclePlan?.let { PlanHelper.getCyclePhaseStatus(it) }
+    }
+    val rollingWeightTrend = remember(profile.measurements, cyclePlan) {
+        if (cyclePlan != null) {
+            PlanHelper.getRollingWeightTrend(
+                measurements = profile.measurements,
+                days = 7,
+                targetMinPct = cyclePlan.targetWeeklyLossPctMin,
+                targetMaxPct = cyclePlan.targetWeeklyLossPctMax,
+            )
+        } else {
+            null
+        }
+    }
+    val partialSync = remember(profile.regional) {
+        PlanHelper.detectPartialHealthConnectSync(profile.regional)
     }
 
     fun shareDoctorSummary() {
@@ -489,6 +514,24 @@ fun TrendsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (partialSync.isPartial) {
+            item {
+                PartialSyncChipBanner(partialSync = partialSync)
+            }
+        }
+
+        if (cyclePlan != null && cycleStatus != null && rollingWeightTrend != null) {
+            item {
+                CycleStepRampCard(
+                    cyclePlan = cyclePlan,
+                    status = cycleStatus,
+                    weightTrend = rollingWeightTrend,
+                    isImp = isImp,
+                    cardBorder = cardBorder,
+                )
             }
         }
 
@@ -1112,6 +1155,190 @@ fun TrendsScreen(
                 editingEntry = null
             },
         )
+    }
+}
+
+@Composable
+private fun PartialSyncChipBanner(
+    partialSync: PlanHelper.PartialSyncStatus,
+) {
+    val label = buildList {
+        if ("sleep" in partialSync.flags) add("sleep < 2h")
+        if ("steps" in partialSync.flags) add("steps < 500")
+    }.joinToString(" · ")
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                Icons.Rounded.SyncProblem,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = "Partial sync${if (label.isNotEmpty()) " ($label)" else ""} — snapshot may not reflect true resting state",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CycleStepRampCard(
+    cyclePlan: CyclePlanConfig,
+    status: PlanHelper.CyclePhaseStatus,
+    weightTrend: PlanHelper.RollingWeightTrend,
+    isImp: Boolean,
+    cardBorder: BorderStroke,
+) {
+    val wtUnit = if (isImp) "lb" else "kg"
+    val fmtWt: (Double) -> String = { kg ->
+        (if (isImp) VitalisMath.kgToLbs(kg) else kg).formatUs(1)
+    }
+    val dayWeekPill = when (status.status) {
+        "pre_cycle" -> "Pre-Cycle · D1"
+        "complete" -> "Complete · ${status.totalDays}d"
+        else -> "D${status.currentDay}/${status.totalDays} · W${status.currentWeek}"
+    }
+    val shortStepTarget = when {
+        status.stepTargetMin == status.stepTargetMax -> {
+            if (status.stepTargetMin % 1000 == 0) "${status.stepTargetMin / 1000}k/d"
+            else "%,d/d".format(status.stepTargetMin)
+        }
+        status.stepTargetMin % 1000 == 0 && status.stepTargetMax % 1000 == 0 ->
+            "${status.stepTargetMin / 1000}–${status.stepTargetMax / 1000}k/d"
+        else -> "%,d–%,d/d".format(status.stepTargetMin, status.stepTargetMax)
+    }
+    val rollingAvgText = weightTrend.rollingAvgKg?.let { "${fmtWt(it)} $wtUnit" } ?: "--"
+    val milestoneText = "${fmtWt(cyclePlan.milestoneMinKg)}–${fmtWt(cyclePlan.milestoneMaxKg)} $wtUnit"
+    val rateBadge = weightTrend.weeklyChangePct?.let { pct ->
+        "${pct.formatSignedUs(2)}%/wk"
+    }
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = cardBorder,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "90-Day Cycle & Step Ramp",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = dayWeekPill,
+                        fontFamily = VitalisMono,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.weight(0.9f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.DirectionsWalk,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Column {
+                            Text("Step Target", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                shortStepTarget,
+                                fontFamily = VitalisMono,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.weight(1.3f),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("7d Avg vs Milestone", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (rateBadge != null) {
+                                Text(
+                                    rateBadge,
+                                    fontFamily = VitalisMono,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (weightTrend.status == "on_track") MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Text(
+                            "$rollingAvgText → $milestoneText",
+                            fontFamily = VitalisMono,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { (status.progressPct / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50)),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            )
+        }
     }
 }
 

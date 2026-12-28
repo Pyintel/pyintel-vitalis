@@ -4,17 +4,20 @@ import type {
   CareFollowUp,
   CareMedication,
   CarePlanRecord,
+  CyclePlanConfig,
   DeletedIds,
   FoodEntry,
   GoalMilestone,
   HabitDayLog,
   LabReportRecord,
+  MealTemplate,
   NutritionProfileState,
   RegionalBiometrics,
   RegionalBiometricsEntry,
   ScanBgModel,
   ScanCalibration,
   ScanStorageMode,
+  TrainingPlanConfig,
   VitalisProfile,
   WorkoutSetEntry,
 } from '../types/health.ts';
@@ -36,6 +39,8 @@ export const EMPTY_PROFILE: VitalisProfile = {
   goals: [],
   labReports: [],
   carePlans: [],
+  trainingPlan: null,
+  cyclePlan: null,
   calibration: {},
   privacyPinHash: null,
   habits: [],
@@ -107,12 +112,73 @@ function normalizeNutrition(raw?: NutritionProfileState | null): NutritionProfil
   const hasConfig = Object.prototype.hasOwnProperty.call(raw, 'config');
   const config = hasConfig && raw.config && typeof raw.config === 'object' ? { ...raw.config } : null;
   const entries = Array.isArray(raw.entries) ? sortFoodEntriesChronologically(raw.entries) : [];
+  const hasTemplates = Object.prototype.hasOwnProperty.call(raw, 'templates') && Array.isArray(raw.templates);
+  const templates = hasTemplates ? raw.templates!.map((t) => ({ ...t, items: Array.isArray(t.items) ? [...t.items] : [] })) : undefined;
   const updatedAt = typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : undefined;
   return {
     config,
     entries,
+    ...(hasTemplates ? { templates } : {}),
     ...(updatedAt ? { updatedAt } : {}),
   };
+}
+
+function normalizeTrainingPlan(raw?: TrainingPlanConfig | null): TrainingPlanConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    ...raw,
+    weeklySchedule: Array.isArray(raw.weeklySchedule)
+      ? raw.weeklySchedule.map((d) => ({
+          ...d,
+          exercises: Array.isArray(d.exercises)
+            ? d.exercises.map((ex) => ({
+                ...ex,
+                substitutes: Array.isArray(ex.substitutes) ? [...ex.substitutes] : [],
+              }))
+            : [],
+        }))
+      : [],
+    bodyweightBackup: Array.isArray(raw.bodyweightBackup)
+      ? raw.bodyweightBackup.map((ex) => ({
+          ...ex,
+          substitutes: Array.isArray(ex.substitutes) ? [...ex.substitutes] : [],
+        }))
+      : [],
+  };
+}
+
+function normalizeCyclePlan(raw?: CyclePlanConfig | null): CyclePlanConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    ...raw,
+    stepRampPhases: Array.isArray(raw.stepRampPhases)
+      ? raw.stepRampPhases.map((p) => ({ ...p }))
+      : [],
+    checkpoints: Array.isArray(raw.checkpoints)
+      ? raw.checkpoints.map((c) => ({ ...c }))
+      : [],
+  };
+}
+
+function mergeVersionedObject<T extends { updatedAt?: string }>(
+  remoteVal: T | null | undefined,
+  localVal: T | null | undefined,
+  hasRemote: boolean,
+  hasLocal: boolean,
+  remoteProfileUpdatedAt?: string,
+  localProfileUpdatedAt?: string
+): T | null | undefined {
+  if (!hasRemote && !hasLocal) return undefined;
+  if (hasRemote && !hasLocal) return remoteVal ?? null;
+  if (!hasRemote && hasLocal) return localVal ?? null;
+
+  let cmp = compareTimestamps(remoteVal?.updatedAt, localVal?.updatedAt);
+  if (cmp === 0) {
+    cmp = compareTimestamps(remoteProfileUpdatedAt, localProfileUpdatedAt);
+  }
+  if (cmp > 0) return remoteVal ?? null;
+  if (cmp < 0) return localVal ?? null;
+  return localVal ?? remoteVal ?? null;
 }
 
 export function normalizeProfile(parsed?: Partial<VitalisProfile> | null): VitalisProfile {
@@ -177,6 +243,12 @@ export function normalizeProfile(parsed?: Partial<VitalisProfile> | null): Vital
     carePlans: Array.isArray(parsed.carePlans)
       ? sortCarePlansChronologically(parsed.carePlans)
       : [],
+    ...(Object.prototype.hasOwnProperty.call(parsed, 'trainingPlan')
+      ? { trainingPlan: normalizeTrainingPlan(parsed.trainingPlan) }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(parsed, 'cyclePlan')
+      ? { cyclePlan: normalizeCyclePlan(parsed.cyclePlan) }
+      : {}),
     calibration:
       parsed.calibration && typeof parsed.calibration === 'object'
         ? { ...parsed.calibration }
@@ -524,6 +596,15 @@ function mergeNutrition(
     mergeById<FoodEntry>(remote.entries ?? [], local.entries ?? [], deletedEntries, remoteWins)
   );
 
+  const hasRemoteTemplates =
+    Boolean(remoteRaw) && Object.prototype.hasOwnProperty.call(remoteRaw, 'templates') && Array.isArray(remoteRaw?.templates);
+  const hasLocalTemplates =
+    Boolean(localRaw) && Object.prototype.hasOwnProperty.call(localRaw, 'templates') && Array.isArray(localRaw?.templates);
+  const hasTemplates = hasRemoteTemplates || hasLocalTemplates;
+  const templates = hasTemplates
+    ? mergeById<MealTemplate>(remote.templates ?? [], local.templates ?? [], new Set(), remoteWins)
+    : undefined;
+
   const maxUpdated =
     compareTimestamps(remote.updatedAt, local.updatedAt) >= 0
       ? remote.updatedAt ?? local.updatedAt
@@ -532,6 +613,7 @@ function mergeNutrition(
   return {
     config,
     entries,
+    ...(hasTemplates ? { templates } : {}),
     ...(typeof maxUpdated === 'string' && maxUpdated ? { updatedAt: maxUpdated } : {}),
   };
 }
@@ -614,6 +696,22 @@ export function mergeProfiles(
     local.carePlans ?? [],
     deletedCarePlans,
     remoteNewer
+  );
+  const trainingPlan = mergeVersionedObject<TrainingPlanConfig>(
+    remote.trainingPlan,
+    local.trainingPlan,
+    Object.prototype.hasOwnProperty.call(remoteRaw, 'trainingPlan') && remoteRaw.trainingPlan !== undefined,
+    Object.prototype.hasOwnProperty.call(localRaw, 'trainingPlan') && localRaw.trainingPlan !== undefined,
+    remoteRaw.updatedAt,
+    localRaw.updatedAt
+  );
+  const cyclePlan = mergeVersionedObject<CyclePlanConfig>(
+    remote.cyclePlan,
+    local.cyclePlan,
+    Object.prototype.hasOwnProperty.call(remoteRaw, 'cyclePlan') && remoteRaw.cyclePlan !== undefined,
+    Object.prototype.hasOwnProperty.call(localRaw, 'cyclePlan') && localRaw.cyclePlan !== undefined,
+    remoteRaw.updatedAt,
+    localRaw.updatedAt
   );
   const habits = mergeHabits(remote.habits ?? [], local.habits ?? []);
   const regional = mergeRecordFields<RegionalBiometrics>(
@@ -749,6 +847,8 @@ export function mergeProfiles(
     goals,
     labReports,
     carePlans,
+    ...(trainingPlan !== undefined ? { trainingPlan } : {}),
+    ...(cyclePlan !== undefined ? { cyclePlan } : {}),
     calibration,
     privacyPinHash: typeof privacyPinHash === 'string' ? privacyPinHash : null,
     ...(scanStorageMode === 'local_only' ||

@@ -12,21 +12,46 @@ import {
   type McpContext,
 } from '../src/mcp.ts';
 
-function makeContext(profile: Record<string, unknown> | null = SAMPLE_PROFILE): McpContext {
+function makeContext(
+  profile: Record<string, unknown> | null = SAMPLE_PROFILE,
+  options?: {
+    canWrite?: boolean;
+    onSave?: (nextProfile: Record<string, unknown>, expectedVersion: number | null) => {
+      ok: boolean;
+      updatedAt?: string;
+      version?: number;
+      conflict?: boolean;
+      error?: string;
+    };
+  }
+): McpContext {
+  let currentProfile = profile ? structuredClone(profile) : null;
+  let currentVersion: number | null = profile ? 7 : null;
   return {
     user: {
       sub: 'user_abc123',
       name: 'Ritesh',
       email: 'ritesh@pyintel.cc',
-      authMethod: 'api_key',
+      authMethod: options?.canWrite ? 'pyintel_sso' : 'api_key',
     },
     appOrigin: 'https://vitalis.pyintel.cc',
     issuer: 'https://auth.pyintel.cc',
+    canWrite: options?.canWrite ?? false,
     loadProfile: async () => ({
-      profile,
+      profile: currentProfile,
       updatedAt: '2026-12-26T07:00:00.000Z',
-      version: 7,
+      version: currentVersion,
     }),
+    saveProfile: options?.onSave
+      ? async (nextProfile, expectedVersion) => {
+          const res = options.onSave!(nextProfile, expectedVersion);
+          if (res.ok) {
+            currentProfile = structuredClone(nextProfile);
+            currentVersion = res.version ?? (expectedVersion ?? 0) + 1;
+          }
+          return res;
+        }
+      : undefined,
   };
 }
 
@@ -243,4 +268,251 @@ test('resources/read and prompts/get work and unknown methods/resources return J
     ctx
   );
   assert.equal((badResource.body as { error: { code: number } }).error.code, -32002);
+});
+
+test('all 9 read-only tools and 5 write tools expose accurate annotations', () => {
+  const readOnly = MCP_TOOLS.filter((t) => t.annotations.readOnlyHint);
+  const writable = MCP_TOOLS.filter((t) => !t.annotations.readOnlyHint);
+  assert.equal(readOnly.length, 9);
+  assert.equal(writable.length, 5);
+  const writeNames = writable.map((t) => t.name).sort();
+  assert.deepEqual(writeNames, [
+    'vitalis_log_medication_dose',
+    'vitalis_log_nutrition_entry',
+    'vitalis_log_workout',
+    'vitalis_upsert_meal_templates',
+    'vitalis_upsert_training_plan',
+  ]);
+  for (const t of writable) {
+    assert.equal(t.annotations.destructiveHint, false);
+  }
+});
+
+test('write tools reject read-only context (canWrite false or missing saveProfile)', async () => {
+  const readOnlyCtx = makeContext(SAMPLE_PROFILE, { canWrite: false });
+  const noSaveCtx = makeContext(SAMPLE_PROFILE, { canWrite: true });
+
+  const calls: Array<{ name: string; arguments: Record<string, unknown> }> = [
+    { name: 'vitalis_upsert_training_plan', arguments: { trainingPlan: { id: 'tp1', days: [] } } },
+    {
+      name: 'vitalis_upsert_meal_templates',
+      arguments: {
+        templates: [{ id: 't1', slot: 'Meal 1', name: 'Bowl', calories: 500, proteinG: 40, carbsG: 50, fatG: 15 }],
+      },
+    },
+    { name: 'vitalis_log_medication_dose', arguments: { medicationName: 'Ferrous Sulfate', date: '2026-12-28' } },
+    {
+      name: 'vitalis_log_workout',
+      arguments: { exercise: 'Squat', zone: 'legs', weightKg: 80, reps: 8, sets: 3 },
+    },
+    {
+      name: 'vitalis_log_nutrition_entry',
+      arguments: { meal: 'Lunch', name: 'Chicken & Rice', calories: 600, proteinG: 50, carbsG: 65, fatG: 12 },
+    },
+  ];
+
+  for (const ctx of [readOnlyCtx, noSaveCtx]) {
+    for (const c of calls) {
+      const res = await handleMcpJsonRpcPayload(
+        { jsonrpc: '2.0', id: c.name, method: 'tools/call', params: c },
+        ctx
+      );
+      const result = (res.body as { result: { isError?: boolean; content: Array<{ text: string }> } }).result;
+      assert.equal(result.isError, true, `${c.name} should fail without write scope`);
+      assert.match(result.content[0].text, /Write scope required/i);
+    }
+  }
+});
+
+test('all 5 write tools succeed with canWrite: true and preserve sensitive/existing fields', async () => {
+  const saves: Array<{ profile: Record<string, unknown>; expectedVersion: number | null }> = [];
+  const profileWithCarePlan: Record<string, unknown> = {
+    ...structuredClone(SAMPLE_PROFILE),
+    carePlans: [
+      {
+        id: 'cp1',
+        sourceTitle: 'Blood Test Results',
+        messageDate: '2026-12-27',
+        importedAt: '2026-12-27T00:00:00.000Z',
+        medications: [
+          { id: 'med_iron', name: 'Ferrous Sulfate 325 mg', dose: '325 mg', frequency: 'daily', takenDates: [] },
+        ],
+        followUps: [],
+        lifestyleGuidance: [],
+      },
+    ],
+  };
+
+  const ctx = makeContext(profileWithCarePlan, {
+    canWrite: true,
+    onSave: (nextProfile, expectedVersion) => {
+      saves.push({ profile: structuredClone(nextProfile), expectedVersion });
+      return { ok: true, updatedAt: '2026-12-28T10:00:00.000Z', version: (expectedVersion ?? 0) + 1 };
+    },
+  });
+
+  // 1. vitalis_upsert_training_plan (including prototype-pollution payload test)
+  const tpRes = await handleMcpJsonRpcPayload(
+    {
+      jsonrpc: '2.0',
+      id: 'w1',
+      method: 'tools/call',
+      params: {
+        name: 'vitalis_upsert_training_plan',
+        arguments: {
+          trainingPlan: {
+            id: 'tp_1',
+            title: '3-Day Split',
+            days: [],
+            __proto__: { polluted: true },
+            constructor: { polluted: true },
+          },
+        },
+      },
+    },
+    ctx
+  );
+  assert.equal((tpRes.body as { result: { structuredContent: { ok: boolean; version: number } } }).result.structuredContent.ok, true);
+  assert.equal(saves[0].expectedVersion, 7);
+  assert.equal(saves[0].profile.privacyPinHash, 'SECRET_PIN_HASH_MUST_NEVER_LEAK');
+  assert.deepEqual(saves[0].profile.deletedIds, { measurements: ['old_1'] });
+  assert.equal(Object.prototype.hasOwnProperty.call(saves[0].profile.trainingPlan, 'constructor'), false);
+
+  // 2. vitalis_upsert_meal_templates
+  const mtRes = await handleMcpJsonRpcPayload(
+    {
+      jsonrpc: '2.0',
+      id: 'w2',
+      method: 'tools/call',
+      params: {
+        name: 'vitalis_upsert_meal_templates',
+        arguments: {
+          templates: [
+            {
+              id: 'meal_1',
+              slot: 'Meal 1',
+              name: 'Non-Dairy Iron Bowl',
+              calories: 810,
+              proteinG: 49,
+              carbsG: 82,
+              fatG: 31,
+              fiberG: 17,
+              sodiumMg: 395,
+              dairyTagged: false,
+              ironFriendly: true,
+              items: ['Oats', 'Eggs'],
+            },
+          ],
+        },
+      },
+    },
+    ctx
+  );
+  const mtData = (mtRes.body as { result: { structuredContent: { upsertedCount: number; totalTemplates: number } } }).result.structuredContent;
+  assert.equal(mtData.upsertedCount, 1);
+  assert.equal(mtData.totalTemplates, 1);
+  assert.equal(((saves[1].profile.nutrition as Record<string, unknown>).config as Record<string, unknown>).goal, 'fat_loss');
+
+  // 3. vitalis_log_medication_dose
+  const medRes = await handleMcpJsonRpcPayload(
+    {
+      jsonrpc: '2.0',
+      id: 'w3',
+      method: 'tools/call',
+      params: {
+        name: 'vitalis_log_medication_dose',
+        arguments: { medicationName: 'Ferrous Sulfate', date: '2026-12-28', taken: true },
+      },
+    },
+    ctx
+  );
+  const medData = (medRes.body as { result: { structuredContent: { takenDates: string[]; medicationId: string } } }).result.structuredContent;
+  assert.equal(medData.medicationId, 'med_iron');
+  assert.deepEqual(medData.takenDates, ['2026-12-28']);
+
+  // 4. vitalis_log_workout
+  const wkRes = await handleMcpJsonRpcPayload(
+    {
+      jsonrpc: '2.0',
+      id: 'w4',
+      method: 'tools/call',
+      params: {
+        name: 'vitalis_log_workout',
+        arguments: { exercise: 'Goblet Squat', zone: 'legs', weightKg: 24, reps: 12, sets: 3, recordedAt: '2026-12-28' },
+      },
+    },
+    ctx
+  );
+  const wkData = (wkRes.body as { result: { structuredContent: { totalWorkouts: number } } }).result.structuredContent;
+  assert.equal(wkData.totalWorkouts, 3);
+
+  // 5. vitalis_log_nutrition_entry
+  const nuRes = await handleMcpJsonRpcPayload(
+    {
+      jsonrpc: '2.0',
+      id: 'w5',
+      method: 'tools/call',
+      params: {
+        name: 'vitalis_log_nutrition_entry',
+        arguments: {
+          meal: 'Meal 1',
+          name: 'Non-Dairy Iron Bowl',
+          calories: 810,
+          proteinG: 49,
+          carbsG: 82,
+          fatG: 31,
+          fiberG: 17,
+          sodiumMg: 395,
+          dairyTagged: false,
+          templateId: 'meal_1',
+          date: '2026-12-28',
+        },
+      },
+    },
+    ctx
+  );
+  const nuData = (nuRes.body as { result: { structuredContent: { totalEntries: number; entry: { sodiumMg: number; templateId: string } } } }).result.structuredContent;
+  assert.equal(nuData.totalEntries, 4);
+  assert.equal(nuData.entry.sodiumMg, 395);
+  assert.equal(nuData.entry.templateId, 'meal_1');
+});
+
+test('write tools validate inputs and return clean errors on invalid arguments', async () => {
+  const ctx = makeContext(SAMPLE_PROFILE, {
+    canWrite: true,
+    onSave: () => ({ ok: true, updatedAt: '2026-12-28T10:00:00.000Z', version: 8 }),
+  });
+
+  const badWorkout = await handleMcpJsonRpcPayload(
+    {
+      jsonrpc: '2.0',
+      id: 'bad1',
+      method: 'tools/call',
+      params: { name: 'vitalis_log_workout', arguments: { exercise: 'X', zone: 'invalid', weightKg: -5, reps: 0, sets: 1 } },
+    },
+    ctx
+  );
+  assert.equal((badWorkout.body as { result: { isError?: boolean } }).result.isError, true);
+
+  const badMed = await handleMcpJsonRpcPayload(
+    {
+      jsonrpc: '2.0',
+      id: 'bad2',
+      method: 'tools/call',
+      params: { name: 'vitalis_log_medication_dose', arguments: { medicationName: 'NonExistent' } },
+    },
+    ctx
+  );
+  assert.equal((badMed.body as { result: { isError?: boolean } }).result.isError, true);
+
+  const badTpl = await handleMcpJsonRpcPayload(
+    {
+      jsonrpc: '2.0',
+      id: 'bad3',
+      method: 'tools/call',
+      params: { name: 'vitalis_upsert_meal_templates', arguments: { templates: [] } },
+    },
+    ctx
+  );
+  assert.equal((badTpl.body as { result: { isError?: boolean } }).result.isError, true);
 });

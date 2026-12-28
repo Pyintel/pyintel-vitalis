@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -109,9 +110,11 @@ import cc.pyintel.vitalis.data.remote.AppUpdateInfo
 import cc.pyintel.vitalis.data.remote.VitalisApiClient
 import cc.pyintel.vitalis.domain.CarePlanHelper
 import cc.pyintel.vitalis.domain.CarePlanRecord
+import cc.pyintel.vitalis.domain.CyclePlanConfig
 import cc.pyintel.vitalis.domain.FhirExporter
 import cc.pyintel.vitalis.domain.LabMarkerResult
 import cc.pyintel.vitalis.domain.LabReportRecord
+import cc.pyintel.vitalis.domain.PlanHelper
 import cc.pyintel.vitalis.domain.ScanBgModel
 import cc.pyintel.vitalis.domain.ScanStorageMode
 import cc.pyintel.vitalis.domain.ThemeMode
@@ -626,6 +629,7 @@ fun ToolsScreen(
 
             ToolsTab.CARE_PLAN -> CarePlanTabContent(
                 carePlans = profile.carePlans,
+                cyclePlan = profile.cyclePlan,
                 todayDate = todayDate.toString(),
                 viewModel = viewModel,
             )
@@ -2395,6 +2399,7 @@ private fun formatLastSynced(iso: String?): String {
 @Composable
 private fun CarePlanTabContent(
     carePlans: List<CarePlanRecord>,
+    cyclePlan: CyclePlanConfig?,
     todayDate: String,
     viewModel: VitalisViewModel,
 ) {
@@ -2406,6 +2411,9 @@ private fun CarePlanTabContent(
     val allFollowUps = remember(plansDesc) {
         plansDesc.flatMap { p -> p.followUps.map { f -> p.id to f } }
             .sortedBy { if (it.second.completed) 1 else 0 }
+    }
+    val checkpoints = remember(carePlans, cyclePlan, todayDate) {
+        PlanHelper.getCheckpointCountdowns(carePlans, cyclePlan, todayDate)
     }
     val guidance = remember(plansDesc) {
         plansDesc.flatMap { it.lifestyleGuidance }.distinctBy { it.lowercase().trim() }
@@ -2419,6 +2427,84 @@ private fun CarePlanTabContent(
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Compact horizontal Checkpoint Countdown row
+        if (checkpoints.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(
+                    "Upcoming Checkpoints",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    checkpoints.forEach { cp ->
+                        val badgeText = when {
+                            cp.status == "today" -> "Today"
+                            cp.daysUntil > 0 -> "${cp.daysUntil}d"
+                            else -> "${abs(cp.daysUntil)}d ago"
+                        }
+                        val badgeBg = when (cp.status) {
+                            "overdue" -> MaterialTheme.colorScheme.errorContainer
+                            "today" -> MaterialTheme.colorScheme.tertiaryContainer
+                            else -> MaterialTheme.colorScheme.primaryContainer
+                        }
+                        val badgeFg = when (cp.status) {
+                            "overdue" -> MaterialTheme.colorScheme.onErrorContainer
+                            "today" -> MaterialTheme.colorScheme.onTertiaryContainer
+                            else -> MaterialTheme.colorScheme.onPrimaryContainer
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = cardBorder,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .width(178.dp)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = cp.dueDate,
+                                        fontFamily = VitalisMono,
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Surface(shape = RoundedCornerShape(50), color = badgeBg) {
+                                        Text(
+                                            text = badgeText,
+                                            fontFamily = VitalisMono,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeFg,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = cp.title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Active Medications & Supplements
         if (allMeds.isNotEmpty()) {
             Card(
@@ -2505,6 +2591,32 @@ private fun CarePlanTabContent(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                }
+
+                                val medNameLower = med.name.lowercase(Locale.US)
+                                val isFerrousSulfate = medNameLower.contains("ferrous") || medNameLower.contains("iron sulfate")
+                                val isVitDWeekly = (medNameLower.contains("vitamin d") || medNameLower.contains("cholecalciferol")) &&
+                                    (med.dose.contains("50") || med.frequency == "weekly")
+                                val reminderText = when {
+                                    isFerrousSulfate -> "Pair w/ Vit C · Space 1–2h from dairy/tea/coffee"
+                                    isVitDWeekly -> "Sun weekly · Step down to 1,000 IU daily after end date"
+                                    else -> null
+                                }
+                                if (reminderText != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                    ) {
+                                        Text(
+                                            text = reminderText,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        )
+                                    }
                                 }
 
                                 if (!med.interactions.isNullOrBlank()) {

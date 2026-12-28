@@ -23,6 +23,7 @@ import {
   isMedicationTakenForPeriod,
   parseCarePlanJson,
 } from '../utils/carePlan';
+import { getCheckpointCountdowns } from '../utils/planHelpers';
 import { todayIso } from '../utils/nutrition';
 
 const CARD =
@@ -90,6 +91,11 @@ export function CarePlanHub() {
   }, [carePlans]);
 
   const pendingFollowUpCount = allFollowUps.filter((f) => !f.item.completed).length;
+
+  const checkpoints = useMemo(
+    () => getCheckpointCountdowns(profile.carePlans ?? [], profile.cyclePlan ?? null, today),
+    [profile.carePlans, profile.cyclePlan, today]
+  );
 
   const uniqueGuidance = useMemo(() => {
     const seen = new Set<string>();
@@ -205,6 +211,69 @@ export function CarePlanHub() {
         </div>
       )}
 
+      {/* Checkpoint Countdowns */}
+      {checkpoints.length > 0 && (
+        <section className={CARD + ' space-y-4'}>
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-2xl bg-secondary-container text-on-secondary-container flex items-center justify-center shrink-0">
+              <CalendarClock className="w-[18px] h-[18px]" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-on-surface">Checkpoint Countdowns</h2>
+              <p className="text-xs text-on-surface-variant">
+                Upcoming clinical rechecks and medication phase transitions
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {checkpoints.map((cp) => {
+              const countdownLabel =
+                cp.status === 'today'
+                  ? 'Due today'
+                  : cp.status === 'overdue'
+                    ? `${Math.abs(cp.daysUntil)}d overdue`
+                    : `${cp.daysUntil}d left`;
+              const badgeCls =
+                cp.status === 'overdue'
+                  ? 'bg-error-container/70 text-error'
+                  : cp.status === 'today'
+                    ? 'bg-tertiary-container text-on-tertiary-container'
+                    : 'bg-secondary-container text-on-secondary-container';
+              return (
+                <div
+                  key={cp.id}
+                  className="rounded-2xl bg-surface-container-low/75 border border-outline-variant/25 p-4 flex flex-col justify-between gap-2.5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                        {cp.category}
+                      </p>
+                      <h3 className="text-sm font-bold text-on-surface mt-0.5">{cp.title}</h3>
+                      {cp.provider && (
+                        <p className="text-xs text-on-surface-variant mt-0.5">{cp.provider}</p>
+                      )}
+                    </div>
+                    <span className={`px-2.5 py-1 rounded-full font-data text-[11px] font-bold shrink-0 ${badgeCls}`}>
+                      {countdownLabel}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <p className="font-data text-xs font-semibold text-primary">
+                      Target date: {cp.dueDate}
+                    </p>
+                    {cp.notes && (
+                      <p className="text-xs text-on-surface-variant leading-relaxed">{cp.notes}</p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Active Medications & Supplements */}
       {activeMeds.length > 0 && (
         <section className={CARD + ' space-y-4'}>
@@ -228,6 +297,9 @@ export function CarePlanHub() {
             {activeMeds.map(({ planId, provider, med }) => {
               const taken = isMedicationTakenForPeriod(med, today);
               const takenCount = med.takenDates?.length ?? 0;
+              const nameLower = med.name.toLowerCase();
+              const isIronMed = nameLower.includes('ferrous') || nameLower.includes('iron');
+              const isVitD50k = nameLower.includes('vitamin d') && med.dose.toLowerCase().includes('50,000');
               return (
                 <div
                   key={`${planId}-${med.id}`}
@@ -279,6 +351,18 @@ export function CarePlanHub() {
                       <p className="text-xs text-secondary font-medium">
                         Next phase: {med.stepDownPlan}
                       </p>
+                    )}
+
+                    {isIronMed && (
+                      <div className="rounded-xl bg-secondary-container/40 text-on-surface px-3 py-2 text-[11px] leading-relaxed">
+                        <span className="font-bold text-primary">Absorption tip:</span> Pair with Vitamin C (citrus/fruit). Space dairy, tea, and coffee 1–2 hrs before or after.
+                      </div>
+                    )}
+
+                    {isVitD50k && (
+                      <div className="rounded-xl bg-surface-container-lowest border border-outline-variant/30 px-3 py-2 text-[11px] text-on-surface-variant leading-relaxed">
+                        <span className="font-bold text-on-surface">Schedule:</span> Weekly Sunday dose with a meal. Auto step-down reminder to <span className="font-data font-semibold text-primary">1,000 IU daily</span> after {med.endDate ?? '2027-04-27'}.
+                      </div>
                     )}
                   </div>
 

@@ -5,23 +5,27 @@ import type {
   BodyRegionId,
   BodyScanRecord,
   CarePlanRecord,
+  CyclePlanConfig,
   DeletedIds,
   FoodEntry,
   GoalMilestone,
   HabitDayLog,
   LabReportRecord,
+  MealTemplate,
   NutritionConfig,
   RegionalBiometrics,
   RegionalBiometricsEntry,
   ScanBgModel,
   ScanCalibration,
   ScanStorageMode,
+  TrainingPlanConfig,
   UnitSystem,
   VitalisProfile,
   WorkoutSetEntry,
 } from '../types/health';
 import { calculateBmi, sortMeasurementsChronologically } from '../utils/bmiMath';
 import { NUTRITION_LEGACY_STORAGE_KEY, type NutritionState } from '../utils/nutrition';
+import { applyUserPlanToProfile, PLAN_OWNER_SUB } from '../utils/userPlanData';
 import {
   EMPTY_PROFILE,
   labReportContentKey,
@@ -104,8 +108,12 @@ interface HealthContextValue {
   ) => void;
   deleteRegionalHistoryEntry: (id: string) => void;
   updateNutritionConfig: (config: NutritionConfig | null) => void;
+  updateMealTemplates: (templates: MealTemplate[]) => void;
   addFoodEntry: (entry: Omit<FoodEntry, 'id'>) => void;
   deleteFoodEntry: (id: string) => void;
+  updateTrainingPlan: (plan: TrainingPlanConfig | null) => void;
+  updateCyclePlan: (plan: CyclePlanConfig | null) => void;
+  applyUserPlan: (sub: string) => { applied: boolean; reason?: string };
   importMeasurements: (items: NewMeasurementInput[]) => number;
   deleteMeasurement: (id: string) => void;
   addWorkoutSet: (input: NewWorkoutSetInput) => void;
@@ -703,10 +711,29 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
         nutrition: {
           config,
           entries: cur.nutrition?.entries ?? [],
+          ...(cur.nutrition?.templates !== undefined ? { templates: cur.nutrition.templates } : {}),
           updatedAt: nowIso,
         },
       });
       showToast(config ? 'Nutrition profile saved' : 'Nutrition profile cleared');
+    },
+    [persist, showToast]
+  );
+
+  const updateMealTemplates = useCallback(
+    (templates: MealTemplate[]) => {
+      const cur = profileRef.current;
+      const nowIso = new Date().toISOString();
+      persist({
+        ...cur,
+        nutrition: {
+          config: cur.nutrition?.config ?? null,
+          entries: cur.nutrition?.entries ?? [],
+          templates,
+          updatedAt: nowIso,
+        },
+      });
+      showToast('Meal templates updated');
     },
     [persist, showToast]
   );
@@ -725,6 +752,7 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
         nutrition: {
           config: cur.nutrition?.config ?? null,
           entries: sortFoodEntriesChronologically([...(cur.nutrition?.entries ?? []), entry]),
+          ...(cur.nutrition?.templates !== undefined ? { templates: cur.nutrition.templates } : {}),
           updatedAt: nowIso,
         },
       });
@@ -742,11 +770,60 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
         nutrition: {
           config: cur.nutrition?.config ?? null,
           entries: (cur.nutrition?.entries ?? []).filter((e) => e.id !== id),
+          ...(cur.nutrition?.templates !== undefined ? { templates: cur.nutrition.templates } : {}),
           updatedAt: nowIso,
         },
         deletedIds: addDeletedId(cur.deletedIds, 'nutritionEntries', id),
       });
       showToast('Food entry removed');
+    },
+    [persist, showToast]
+  );
+
+  const updateTrainingPlan = useCallback(
+    (plan: TrainingPlanConfig | null) => {
+      const nowIso = new Date().toISOString();
+      persist({
+        ...profileRef.current,
+        trainingPlan: plan ? { ...plan, updatedAt: nowIso } : null,
+      });
+      showToast(plan ? 'Training plan saved' : 'Training plan cleared');
+    },
+    [persist, showToast]
+  );
+
+  const updateCyclePlan = useCallback(
+    (plan: CyclePlanConfig | null) => {
+      const nowIso = new Date().toISOString();
+      persist({
+        ...profileRef.current,
+        cyclePlan: plan ? { ...plan, updatedAt: nowIso } : null,
+      });
+      showToast(plan ? '90-day cycle plan saved' : '90-day cycle plan cleared');
+    },
+    [persist, showToast]
+  );
+
+  const applyUserPlan = useCallback(
+    (sub: string): { applied: boolean; reason?: string } => {
+      if (sub !== PLAN_OWNER_SUB) {
+        return {
+          applied: false,
+          reason: `Saved plan import is only available for ${PLAN_OWNER_SUB}.`,
+        };
+      }
+      try {
+        const nowIso = new Date().toISOString();
+        const next = applyUserPlanToProfile(profileRef.current, sub, nowIso);
+        persist(next);
+        showToast('Saved plan imported');
+        return { applied: true };
+      } catch (err) {
+        return {
+          applied: false,
+          reason: err instanceof Error ? err.message : 'Failed to apply saved plan.',
+        };
+      }
     },
     [persist, showToast]
   );
@@ -1424,8 +1501,12 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
         updateRegionalBiometrics,
         deleteRegionalHistoryEntry,
         updateNutritionConfig,
+        updateMealTemplates,
         addFoodEntry,
         deleteFoodEntry,
+        updateTrainingPlan,
+        updateCyclePlan,
+        applyUserPlan,
         importMeasurements,
         deleteMeasurement,
         addWorkoutSet,

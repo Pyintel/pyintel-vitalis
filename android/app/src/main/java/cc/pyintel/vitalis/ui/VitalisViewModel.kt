@@ -18,8 +18,10 @@ import cc.pyintel.vitalis.domain.BodyMeasurement
 import cc.pyintel.vitalis.domain.BodyScanRecord
 import cc.pyintel.vitalis.domain.BodyZone
 import cc.pyintel.vitalis.domain.CarePlanRecord
+import cc.pyintel.vitalis.domain.CyclePlanConfig
 import cc.pyintel.vitalis.domain.GoalMilestone
 import cc.pyintel.vitalis.domain.HabitDayLog
+import cc.pyintel.vitalis.domain.MealTemplate
 import cc.pyintel.vitalis.domain.RegionalBiometrics
 import cc.pyintel.vitalis.domain.RegionalBiometricsEntry
 import cc.pyintel.vitalis.domain.ScanAngle
@@ -27,6 +29,9 @@ import cc.pyintel.vitalis.domain.ScanBgModel
 import cc.pyintel.vitalis.domain.ScanCalibration
 import cc.pyintel.vitalis.domain.ScanStorageMode
 import cc.pyintel.vitalis.domain.ThemeMode
+import cc.pyintel.vitalis.domain.TrainingExercise
+import cc.pyintel.vitalis.domain.TrainingPlanConfig
+import cc.pyintel.vitalis.domain.TrainingRoutineDay
 import cc.pyintel.vitalis.domain.UnitSystem
 import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.domain.VitalisProfile
@@ -1575,6 +1580,11 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
         proteinG: Double,
         carbsG: Double,
         fatG: Double,
+        fiberG: Double? = null,
+        sodiumMg: Double? = null,
+        dairyTagged: Boolean? = null,
+        templateId: String? = null,
+        source: String? = null,
     ) {
         val cleanName = name.trim()
         if (cleanName.isEmpty() || calories < 0.0) return
@@ -1588,7 +1598,12 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
             proteinG = round(proteinG.coerceAtLeast(0.0) * 10.0) / 10.0,
             carbsG = round(carbsG.coerceAtLeast(0.0) * 10.0) / 10.0,
             fatG = round(fatG.coerceAtLeast(0.0) * 10.0) / 10.0,
+            fiberG = fiberG?.let { round(it.coerceAtLeast(0.0) * 10.0) / 10.0 },
+            sodiumMg = sodiumMg?.let { round(it.coerceAtLeast(0.0)) },
+            dairyTagged = dairyTagged,
+            templateId = templateId,
             loggedAt = nowIso,
+            source = source,
         )
         updateProfile(
             { current ->
@@ -1601,6 +1616,103 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
                 )
             },
             "Logged $cleanName",
+        )
+    }
+
+    fun updateTrainingPlan(plan: TrainingPlanConfig?) {
+        val nowIso = Instant.now().toString()
+        val next = plan?.copy(updatedAt = nowIso)
+        updateProfile(
+            { it.copy(trainingPlan = next) },
+            if (next != null) "Saved training plan · ${next.name}" else "Training plan cleared",
+        )
+    }
+
+    fun updateCyclePlan(plan: CyclePlanConfig?) {
+        val nowIso = Instant.now().toString()
+        val next = plan?.copy(updatedAt = nowIso)
+        updateProfile(
+            { it.copy(cyclePlan = next) },
+            if (next != null) "Saved cycle plan" else "Cycle plan cleared",
+        )
+    }
+
+    fun updateMealTemplates(templates: List<MealTemplate>) {
+        val nowIso = Instant.now().toString()
+        updateProfile(
+            { current ->
+                val curNut = current.nutrition ?: cc.pyintel.vitalis.domain.NutritionProfileState()
+                current.copy(
+                    nutrition = curNut.copy(
+                        templates = templates,
+                        updatedAt = nowIso,
+                    ),
+                )
+            },
+            "Saved ${templates.size} meal template(s)",
+        )
+    }
+
+    fun logMealTemplate(
+        template: MealTemplate,
+        dateIso: String = LocalDate.now().toString(),
+    ) {
+        addFoodEntry(
+            date = dateIso,
+            meal = template.slot,
+            name = template.name,
+            calories = template.calories,
+            proteinG = template.proteinG,
+            carbsG = template.carbsG,
+            fatG = template.fatG,
+            fiberG = template.fiberG,
+            sodiumMg = template.sodiumMg,
+            dairyTagged = template.dairyTagged,
+            templateId = template.id,
+            source = "template",
+        )
+    }
+
+    fun startWorkoutFromTemplate(
+        day: TrainingRoutineDay,
+        dateIso: String = LocalDate.now().toString(),
+    ) {
+        startWorkoutFromExercises(
+            exercises = day.exercises,
+            label = day.label,
+            dateIso = dateIso,
+        )
+    }
+
+    fun startWorkoutFromExercises(
+        exercises: List<TrainingExercise>,
+        label: String,
+        dateIso: String = LocalDate.now().toString(),
+    ) {
+        if (exercises.isEmpty()) {
+            showToast("No exercises in $label to log")
+            return
+        }
+        val additions = exercises.map { ex ->
+            val reps = Regex("^(\\d+)").find(ex.repRange.trim())?.groupValues?.get(1)?.toIntOrNull() ?: 8
+            WorkoutSetEntry(
+                id = UUID.randomUUID().toString(),
+                recordedAt = dateIso,
+                exercise = ex.name,
+                zone = ex.zone,
+                weightKg = (ex.defaultWeightKg ?: 0.0).coerceAtLeast(0.0),
+                reps = reps.coerceAtLeast(1),
+                sets = ex.targetSets.coerceAtLeast(1),
+                notes = "$label · ${ex.rirTarget}",
+            )
+        }
+        updateProfile(
+            { current ->
+                current.copy(
+                    workouts = (current.workouts + additions).sortedBy { it.recordedAt },
+                )
+            },
+            "Logged ${additions.size} exercises from $label",
         )
     }
 

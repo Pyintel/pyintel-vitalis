@@ -316,3 +316,113 @@ test('mergeProfiles does not resurrect explicitly cleared (null) regional fields
   assert.equal('neckCm' in merged.regional, false);
   assert.equal(merged.regional.hrvMs, 60);
 });
+
+test('mergeProfiles merges trainingPlan, cyclePlan, and nutrition.templates deterministically', () => {
+  const merged = mergeProfiles(
+    {
+      updatedAt: '2026-12-27T10:00:00.000Z',
+      trainingPlan: {
+        id: 'tp1',
+        name: 'Old Plan',
+        weeklySchedule: [],
+        bodyweightBackup: [],
+        updatedAt: '2026-12-27T08:00:00.000Z',
+      },
+      cyclePlan: {
+        id: 'cp1',
+        startDate: '2026-12-27',
+        endDate: '2027-03-27',
+        gymStartDate: '2027-01-01',
+        startWeightKg: 90,
+        milestoneMinKg: 90,
+        milestoneMaxKg: 95,
+        longTermGoalKg: 78,
+        targetWeeklyLossPctMin: 0.5,
+        targetWeeklyLossPctMax: 1.0,
+        stepRampPhases: [],
+        sodiumCapMg: 2000,
+        checkpoints: [],
+        updatedAt: '2026-12-27T12:00:00.000Z',
+      },
+      nutrition: {
+        updatedAt: '2026-12-27T09:00:00.000Z',
+        config: null,
+        entries: [],
+        templates: [
+          {
+            id: 'tpl-1',
+            slot: 'Meal 1',
+            name: 'Remote Meal 1',
+            calories: 810,
+            proteinG: 49,
+            carbsG: 82,
+            fatG: 31,
+            fiberG: 17,
+            sodiumMg: 395,
+            items: ['Oats'],
+          },
+          {
+            id: 'tpl-2',
+            slot: 'Meal 2',
+            name: 'Remote Only Meal 2',
+            calories: 715,
+            proteinG: 64,
+            carbsG: 82,
+            fatG: 13,
+            fiberG: 16,
+            sodiumMg: 165,
+            items: ['Chicken'],
+          },
+        ],
+      },
+    },
+    {
+      updatedAt: '2026-12-27T11:00:00.000Z',
+      trainingPlan: {
+        id: 'tp1',
+        name: 'Newer Local Plan',
+        weeklySchedule: [],
+        bodyweightBackup: [],
+        updatedAt: '2026-12-27T10:30:00.000Z',
+      },
+      nutrition: {
+        updatedAt: '2026-12-27T11:00:00.000Z',
+        config: null,
+        entries: [],
+        templates: [
+          {
+            id: 'tpl-1',
+            slot: 'Meal 1',
+            name: 'Local Updated Meal 1',
+            calories: 810,
+            proteinG: 49,
+            carbsG: 82,
+            fatG: 31,
+            fiberG: 17,
+            sodiumMg: 395,
+            items: ['Oats', 'Berries'],
+          },
+        ],
+      },
+    }
+  );
+
+  assert.equal(merged.trainingPlan?.name, 'Newer Local Plan');
+  assert.equal(merged.cyclePlan?.startWeightKg, 90);
+  assert.equal(merged.nutrition?.templates?.length, 2);
+  const t1 = merged.nutrition?.templates?.find((t) => t.id === 'tpl-1');
+  const t2 = merged.nutrition?.templates?.find((t) => t.id === 'tpl-2');
+  assert.equal(t1?.name, 'Local Updated Meal 1');
+  assert.equal(t2?.name, 'Remote Only Meal 2');
+});
+
+test('mergeProfiles stays backward compatible with v1/v2 profiles omitting new plan fields', () => {
+  const merged = mergeProfiles(
+    { unitSystem: 'imperial', measurements: [] },
+    { unitSystem: 'imperial', measurements: [] }
+  );
+
+  assert.equal('trainingPlan' in merged, false);
+  assert.equal('cyclePlan' in merged, false);
+  assert.equal('templates' in (merged.nutrition ?? {}), false);
+});

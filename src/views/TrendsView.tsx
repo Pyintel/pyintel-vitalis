@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, FileText, Printer, Trash2, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { BmiTrendChart, type TrendMetricKey } from '../components/BmiTrendChart';
+import { CyclePhaseCard } from '../components/CyclePhaseCard';
 import { VitalsHistoryCard } from '../components/VitalsHistoryCard';
 import { Modal } from '../components/Modal';
 import { useHealth } from '../context/HealthContext';
@@ -230,6 +231,9 @@ export function TrendsView() {
           <span>Vitals Report</span>
         </button>
       </div>
+
+      {/* 90-Day Phase & Step-Ramp Tracker */}
+      <CyclePhaseCard />
 
       {/* Velocity & Projection Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 print-hide-on-report">

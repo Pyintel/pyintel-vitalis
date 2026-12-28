@@ -11,11 +11,21 @@ export interface McpProfileRow {
   version: number | null;
 }
 
+export interface McpSaveResult {
+  ok: boolean;
+  updatedAt?: string;
+  version?: number;
+  conflict?: boolean;
+  error?: string;
+}
+
 export interface McpContext {
   user: McpUser;
   appOrigin: string;
   issuer: string;
+  canWrite?: boolean;
   loadProfile: () => Promise<McpProfileRow>;
+  saveProfile?: (profile: Record<string, unknown>, expectedVersion: number | null) => Promise<McpSaveResult>;
 }
 
 export interface McpToolDefinition {
@@ -77,11 +87,14 @@ export const MCP_SUPPORTED_PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'] as c
 export const DEFAULT_MCP_PROTOCOL_VERSION = '2025-03-26';
 
 const SENSITIVE_KEYS = new Set(['privacyPinHash', 'imageDataUrl', 'deletedIds', '__proto__', 'constructor', 'prototype']);
+const FORBIDDEN_WRITE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const BODY_ZONES = new Set(['head', 'chest', 'core', 'arms', 'legs']);
 const LAB_CATEGORIES = new Set(['metabolic', 'lipids', 'cbc', 'vitamins_iron', 'thyroid', 'other']);
 const LAB_FLAGS = new Set(['normal', 'low', 'high', 'unknown']);
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 200;
+const MAX_TEMPLATES_PER_CALL = 50;
 
 export const MCP_TOOLS: McpToolDefinition[] = [
   {
@@ -270,6 +283,157 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       openWorldHint: false,
     },
   },
+  {
+    name: 'vitalis_upsert_training_plan',
+    description:
+      'Create or update the authorized user’s trainingPlan configuration (requires write scope). Preserves all other profile records.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        trainingPlan: {
+          type: 'object',
+          description: 'Full TrainingPlanConfig object (days, weeklySchedule, bodyweightBackup, notes, etc.).',
+        },
+      },
+      required: ['trainingPlan'],
+      additionalProperties: false,
+    },
+    annotations: {
+      title: 'Upsert Training Plan',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: 'vitalis_upsert_meal_templates',
+    description:
+      'Create or update reusable meal templates inside nutrition.templates (merged by id; requires write scope). Preserves existing nutrition.config and entries.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        templates: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_TEMPLATES_PER_CALL,
+          description: 'List of MealTemplate objects to upsert by id.',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              slot: { type: 'string' },
+              name: { type: 'string' },
+              calories: { type: 'number', minimum: 0 },
+              proteinG: { type: 'number', minimum: 0 },
+              carbsG: { type: 'number', minimum: 0 },
+              fatG: { type: 'number', minimum: 0 },
+              fiberG: { type: 'number', minimum: 0 },
+              sodiumMg: { type: 'number', minimum: 0 },
+              dairyTagged: { type: 'boolean' },
+              ironFriendly: { type: 'boolean' },
+              items: { type: 'array', items: { type: 'string' } },
+              notes: { type: 'string' },
+            },
+            required: ['id', 'slot', 'name', 'calories', 'proteinG', 'carbsG', 'fatG'],
+          },
+        },
+      },
+      required: ['templates'],
+      additionalProperties: false,
+    },
+    annotations: {
+      title: 'Upsert Meal Templates',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: 'vitalis_log_medication_dose',
+    description:
+      'Mark or unmark a medication dose as taken on a given date inside carePlans (requires write scope). Matches by medicationId or medicationName.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        date: { type: 'string', description: 'Local ISO date YYYY-MM-DD (defaults to today).' },
+        carePlanId: { type: 'string', description: 'Optional CarePlanRecord id to narrow matching.' },
+        medicationId: { type: 'string', description: 'CareMedication id.' },
+        medicationName: { type: 'string', description: 'Case-insensitive medication name or substring match.' },
+        taken: { type: 'boolean', description: 'Whether the dose was taken (default true).' },
+      },
+      additionalProperties: false,
+    },
+    annotations: {
+      title: 'Log Medication Dose',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: 'vitalis_log_workout',
+    description:
+      'Log a workout set entry into profile.workouts (or update by id; requires write scope).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Optional entry id for idempotent upsert.' },
+        recordedAt: { type: 'string', description: 'ISO date YYYY-MM-DD (defaults to today).' },
+        exercise: { type: 'string', description: 'Exercise name.' },
+        zone: { type: 'string', enum: ['head', 'chest', 'core', 'arms', 'legs'] },
+        weightKg: { type: 'number', minimum: 0, description: '0 for bodyweight.' },
+        reps: { type: 'integer', minimum: 1 },
+        sets: { type: 'integer', minimum: 1 },
+        rpe: { type: 'number', minimum: 1, maximum: 10 },
+        notes: { type: 'string' },
+      },
+      required: ['exercise', 'zone', 'weightKg', 'reps', 'sets'],
+      additionalProperties: false,
+    },
+    annotations: {
+      title: 'Log Workout Set',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: 'vitalis_log_nutrition_entry',
+    description:
+      'Log a food entry into nutrition.entries (or update by id; requires write scope). Preserves nutrition.config and templates.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Optional entry id for idempotent upsert.' },
+        date: { type: 'string', description: 'ISO date YYYY-MM-DD (defaults to today).' },
+        meal: { type: 'string', description: 'Meal slot (e.g. Meal 1, Breakfast, Post-Workout).' },
+        name: { type: 'string', description: 'Food or meal name.' },
+        calories: { type: 'number', minimum: 0 },
+        proteinG: { type: 'number', minimum: 0 },
+        carbsG: { type: 'number', minimum: 0 },
+        fatG: { type: 'number', minimum: 0 },
+        fiberG: { type: 'number', minimum: 0 },
+        sodiumMg: { type: 'number', minimum: 0 },
+        dairyTagged: { type: 'boolean' },
+        templateId: { type: 'string' },
+        loggedAt: { type: 'string', description: 'Optional ISO timestamp when eaten/logged.' },
+        source: { type: 'string' },
+      },
+      required: ['meal', 'name', 'calories', 'proteinG', 'carbsG', 'fatG'],
+      additionalProperties: false,
+    },
+    annotations: {
+      title: 'Log Nutrition Entry',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
 ];
 
 export const MCP_RESOURCES: McpResourceDefinition[] = [
@@ -442,11 +606,424 @@ function toolFailure(message: string) {
   };
 }
 
+function sanitizeWriteValue(value: unknown, depth = 0): unknown {
+  if (depth > 20) return undefined;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : 0;
+  }
+  if (typeof value === 'string') {
+    return /data:image\//i.test(value) ? '' : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeWriteValue(item, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (FORBIDDEN_WRITE_KEYS.has(k)) continue;
+      if (typeof v === 'string' && /data:image\//i.test(v)) continue;
+      out[k] = sanitizeWriteValue(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+function asNonEmptyString(value: unknown, maxLen = 200): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > maxLen) return null;
+  return trimmed;
+}
+
+function asNonNegativeNumber(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return value;
+}
+
+function asPositiveInt(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 1 || !Number.isInteger(value)) return null;
+  return value;
+}
+
+function normalizeDateOrToday(raw: unknown, nowIso: string): string | null {
+  if (raw === undefined || raw === null || raw === '') {
+    return nowIso.slice(0, 10);
+  }
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().slice(0, 10);
+  return ISO_DATE_RE.test(trimmed) ? trimmed : null;
+}
+
+function makeRecordId(prefix: string): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  return `${prefix}_${Date.now()}_${rand}`;
+}
+
+function cloneRawProfile(raw: Record<string, unknown> | null): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      unitSystem: 'imperial',
+      heightCm: null,
+      targetWeightKg: null,
+      measurements: [],
+      workouts: [],
+      regional: {},
+      scans: [],
+      goals: [],
+    };
+  }
+  return asRecord(sanitizeWriteValue(raw));
+}
+
+async function handleWriteTool(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: McpContext
+): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  if (!ctx.canWrite || typeof ctx.saveProfile !== 'function') {
+    return {
+      ok: false,
+      error: `Write scope required for ${name}. Use an authenticated PyIntel SSO session or enable write scope.`,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const row = await ctx.loadProfile();
+  const profile = cloneRawProfile(row.profile);
+
+  switch (name) {
+    case 'vitalis_upsert_training_plan': {
+      const rawPlan = args.trainingPlan;
+      if (!rawPlan || typeof rawPlan !== 'object' || Array.isArray(rawPlan)) {
+        return { ok: false, error: 'trainingPlan must be a non-null object.' };
+      }
+      const cleanPlan = asRecord(sanitizeWriteValue(rawPlan));
+      if (Object.keys(cleanPlan).length === 0) {
+        return { ok: false, error: 'trainingPlan cannot be empty.' };
+      }
+      cleanPlan.updatedAt = typeof cleanPlan.updatedAt === 'string' && cleanPlan.updatedAt.trim()
+        ? cleanPlan.updatedAt.trim()
+        : nowIso;
+      profile.trainingPlan = cleanPlan;
+      profile.updatedAt = nowIso;
+
+      const saved = await ctx.saveProfile(profile, row.version);
+      if (!saved.ok) {
+        return { ok: false, error: saved.error ?? 'Failed to save training plan.' };
+      }
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          updatedAt: saved.updatedAt ?? nowIso,
+          version: saved.version ?? null,
+          trainingPlan: cleanPlan,
+        },
+      };
+    }
+
+    case 'vitalis_upsert_meal_templates': {
+      if (!Array.isArray(args.templates) || args.templates.length === 0) {
+        return { ok: false, error: 'templates must be a non-empty array.' };
+      }
+      if (args.templates.length > MAX_TEMPLATES_PER_CALL) {
+        return { ok: false, error: `templates cannot exceed ${MAX_TEMPLATES_PER_CALL} items per request.` };
+      }
+      const validated: Record<string, unknown>[] = [];
+      for (const item of args.templates) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          return { ok: false, error: 'Each meal template must be an object.' };
+        }
+        const t = asRecord(sanitizeWriteValue(item));
+        const id = asNonEmptyString(t.id, 100);
+        const slot = asNonEmptyString(t.slot, 60);
+        const tName = asNonEmptyString(t.name, 140);
+        const calories = asNonNegativeNumber(t.calories);
+        const proteinG = asNonNegativeNumber(t.proteinG);
+        const carbsG = asNonNegativeNumber(t.carbsG);
+        const fatG = asNonNegativeNumber(t.fatG);
+        if (!id || !slot || !tName || calories === null || proteinG === null || carbsG === null || fatG === null) {
+          return {
+            ok: false,
+            error: 'Each meal template requires id, slot, name, calories, proteinG, carbsG, and fatG (>= 0).',
+          };
+        }
+        const entry: Record<string, unknown> = {
+          id,
+          slot,
+          name: tName,
+          calories,
+          proteinG,
+          carbsG,
+          fatG,
+        };
+        if (t.fiberG !== undefined) {
+          const fiberG = asNonNegativeNumber(t.fiberG);
+          if (fiberG === null) return { ok: false, error: `Invalid fiberG on template ${id}.` };
+          entry.fiberG = fiberG;
+        }
+        if (t.sodiumMg !== undefined) {
+          const sodiumMg = asNonNegativeNumber(t.sodiumMg);
+          if (sodiumMg === null) return { ok: false, error: `Invalid sodiumMg on template ${id}.` };
+          entry.sodiumMg = sodiumMg;
+        }
+        if (typeof t.dairyTagged === 'boolean') entry.dairyTagged = t.dairyTagged;
+        if (typeof t.ironFriendly === 'boolean') entry.ironFriendly = t.ironFriendly;
+        if (Array.isArray(t.items)) {
+          entry.items = t.items.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim());
+        }
+        if (typeof t.notes === 'string') entry.notes = t.notes.trim().slice(0, 500);
+        validated.push(entry);
+      }
+
+      const nutrition = asRecord(profile.nutrition);
+      const existing = asArray<Record<string, unknown>>(nutrition.templates);
+      const byId = new Map<string, Record<string, unknown>>();
+      for (const tpl of existing) {
+        if (typeof tpl.id === 'string' && tpl.id) byId.set(tpl.id, tpl);
+      }
+      for (const tpl of validated) {
+        byId.set(tpl.id as string, tpl);
+      }
+      nutrition.templates = Array.from(byId.values());
+      nutrition.updatedAt = nowIso;
+      profile.nutrition = nutrition;
+      profile.updatedAt = nowIso;
+
+      const saved = await ctx.saveProfile(profile, row.version);
+      if (!saved.ok) {
+        return { ok: false, error: saved.error ?? 'Failed to save meal templates.' };
+      }
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          updatedAt: saved.updatedAt ?? nowIso,
+          version: saved.version ?? null,
+          upsertedCount: validated.length,
+          totalTemplates: (nutrition.templates as unknown[]).length,
+          templates: nutrition.templates,
+        },
+      };
+    }
+
+    case 'vitalis_log_medication_dose': {
+      const date = normalizeDateOrToday(args.date, nowIso);
+      if (!date) return { ok: false, error: 'date must be YYYY-MM-DD.' };
+      const medicationId = asNonEmptyString(args.medicationId, 120);
+      const medicationName = asNonEmptyString(args.medicationName, 160);
+      const carePlanId = asNonEmptyString(args.carePlanId, 120);
+      if (!medicationId && !medicationName) {
+        return { ok: false, error: 'Provide medicationId or medicationName.' };
+      }
+      const taken = args.taken === undefined ? true : Boolean(args.taken);
+      const carePlans = asArray<Record<string, unknown>>(profile.carePlans);
+      if (carePlans.length === 0) {
+        return { ok: false, error: 'No carePlans exist on this profile yet.' };
+      }
+
+      let matchedPlanId: string | null = null;
+      let matchedMed: Record<string, unknown> | null = null;
+      const needle = medicationName ? medicationName.toLowerCase() : null;
+
+      for (const plan of carePlans) {
+        if (carePlanId && plan.id !== carePlanId) continue;
+        const meds = asArray<Record<string, unknown>>(plan.medications);
+        for (const med of meds) {
+          if (medicationId && med.id === medicationId) {
+            matchedPlanId = typeof plan.id === 'string' ? plan.id : null;
+            matchedMed = med;
+            break;
+          }
+          if (!medicationId && needle && typeof med.name === 'string' && med.name.toLowerCase().includes(needle)) {
+            matchedPlanId = typeof plan.id === 'string' ? plan.id : null;
+            matchedMed = med;
+            break;
+          }
+        }
+        if (matchedMed) break;
+      }
+
+      if (!matchedMed) {
+        return { ok: false, error: 'Matching medication not found in carePlans.' };
+      }
+
+      const takenSet = new Set(
+        asArray<unknown>(matchedMed.takenDates).filter((d): d is string => typeof d === 'string' && ISO_DATE_RE.test(d))
+      );
+      if (taken) takenSet.add(date);
+      else takenSet.delete(date);
+      matchedMed.takenDates = Array.from(takenSet).sort();
+      profile.carePlans = carePlans;
+      profile.updatedAt = nowIso;
+
+      const saved = await ctx.saveProfile(profile, row.version);
+      if (!saved.ok) {
+        return { ok: false, error: saved.error ?? 'Failed to save medication dose log.' };
+      }
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          updatedAt: saved.updatedAt ?? nowIso,
+          version: saved.version ?? null,
+          carePlanId: matchedPlanId,
+          medicationId: matchedMed.id ?? null,
+          medicationName: matchedMed.name ?? null,
+          date,
+          taken,
+          takenDates: matchedMed.takenDates,
+        },
+      };
+    }
+
+    case 'vitalis_log_workout': {
+      const exercise = asNonEmptyString(args.exercise, 120);
+      const zone = typeof args.zone === 'string' && BODY_ZONES.has(args.zone) ? args.zone : null;
+      const weightKg = asNonNegativeNumber(args.weightKg);
+      const reps = asPositiveInt(args.reps);
+      const sets = asPositiveInt(args.sets);
+      const recordedAt = normalizeDateOrToday(args.recordedAt, nowIso);
+      if (!exercise || !zone || weightKg === null || reps === null || sets === null || !recordedAt) {
+        return {
+          ok: false,
+          error: 'Valid exercise, zone (head|chest|core|arms|legs), weightKg (>=0), reps (>=1), sets (>=1), and recordedAt (YYYY-MM-DD) are required.',
+        };
+      }
+      if (args.rpe !== undefined) {
+        if (typeof args.rpe !== 'number' || !Number.isFinite(args.rpe) || args.rpe < 1 || args.rpe > 10) {
+          return { ok: false, error: 'rpe must be a number between 1 and 10.' };
+        }
+      }
+      const id = asNonEmptyString(args.id, 120) ?? makeRecordId('w');
+      const entry: Record<string, unknown> = {
+        id,
+        recordedAt,
+        exercise,
+        zone,
+        weightKg,
+        reps,
+        sets,
+      };
+      if (typeof args.rpe === 'number') entry.rpe = args.rpe;
+      if (typeof args.notes === 'string' && args.notes.trim()) entry.notes = args.notes.trim().slice(0, 500);
+
+      const workouts = [...asArray<Record<string, unknown>>(profile.workouts)];
+      const existingIdx = workouts.findIndex((w) => w.id === id);
+      if (existingIdx >= 0) workouts[existingIdx] = entry;
+      else workouts.push(entry);
+      profile.workouts = workouts;
+      profile.updatedAt = nowIso;
+
+      const saved = await ctx.saveProfile(profile, row.version);
+      if (!saved.ok) {
+        return { ok: false, error: saved.error ?? 'Failed to save workout.' };
+      }
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          updatedAt: saved.updatedAt ?? nowIso,
+          version: saved.version ?? null,
+          entry,
+          totalWorkouts: workouts.length,
+        },
+      };
+    }
+
+    case 'vitalis_log_nutrition_entry': {
+      const meal = asNonEmptyString(args.meal, 60);
+      const entryName = asNonEmptyString(args.name, 160);
+      const calories = asNonNegativeNumber(args.calories);
+      const proteinG = asNonNegativeNumber(args.proteinG);
+      const carbsG = asNonNegativeNumber(args.carbsG);
+      const fatG = asNonNegativeNumber(args.fatG);
+      const date = normalizeDateOrToday(args.date, nowIso);
+      if (!meal || !entryName || calories === null || proteinG === null || carbsG === null || fatG === null || !date) {
+        return {
+          ok: false,
+          error: 'Valid meal, name, calories, proteinG, carbsG, fatG (>=0), and date (YYYY-MM-DD) are required.',
+        };
+      }
+      const id = asNonEmptyString(args.id, 120) ?? makeRecordId('f');
+      const entry: Record<string, unknown> = {
+        id,
+        date,
+        meal,
+        name: entryName,
+        calories,
+        proteinG,
+        carbsG,
+        fatG,
+      };
+      if (args.fiberG !== undefined) {
+        const fiberG = asNonNegativeNumber(args.fiberG);
+        if (fiberG === null) return { ok: false, error: 'fiberG must be >= 0.' };
+        entry.fiberG = fiberG;
+      }
+      if (args.sodiumMg !== undefined) {
+        const sodiumMg = asNonNegativeNumber(args.sodiumMg);
+        if (sodiumMg === null) return { ok: false, error: 'sodiumMg must be >= 0.' };
+        entry.sodiumMg = sodiumMg;
+      }
+      if (typeof args.dairyTagged === 'boolean') entry.dairyTagged = args.dairyTagged;
+      if (typeof args.templateId === 'string' && args.templateId.trim()) entry.templateId = args.templateId.trim().slice(0, 100);
+      if (typeof args.loggedAt === 'string' && args.loggedAt.trim()) entry.loggedAt = args.loggedAt.trim().slice(0, 64);
+      else entry.loggedAt = nowIso;
+      if (typeof args.source === 'string' && args.source.trim()) entry.source = args.source.trim().slice(0, 80);
+      else entry.source = 'mcp';
+
+      const nutrition = asRecord(profile.nutrition);
+      const entries = [...asArray<Record<string, unknown>>(nutrition.entries)];
+      const existingIdx = entries.findIndex((e) => e.id === id);
+      if (existingIdx >= 0) entries[existingIdx] = entry;
+      else entries.push(entry);
+      nutrition.entries = entries;
+      nutrition.updatedAt = nowIso;
+      profile.nutrition = nutrition;
+      profile.updatedAt = nowIso;
+
+      const saved = await ctx.saveProfile(profile, row.version);
+      if (!saved.ok) {
+        return { ok: false, error: saved.error ?? 'Failed to save nutrition entry.' };
+      }
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          updatedAt: saved.updatedAt ?? nowIso,
+          version: saved.version ?? null,
+          entry,
+          totalEntries: entries.length,
+        },
+      };
+    }
+
+    default:
+      return { ok: false, error: `Unknown write tool: ${name}` };
+  }
+}
+
+const WRITE_TOOLS = new Set([
+  'vitalis_upsert_training_plan',
+  'vitalis_upsert_meal_templates',
+  'vitalis_log_medication_dose',
+  'vitalis_log_workout',
+  'vitalis_log_nutrition_entry',
+]);
+
 async function computeToolPayload(
   name: string,
   args: Record<string, unknown>,
   ctx: McpContext
 ): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  if (WRITE_TOOLS.has(name)) {
+    return handleWriteTool(name, args, ctx);
+  }
   const row = await ctx.loadProfile();
   const profile = asRecord(sanitizeForMcp(row.profile ?? {}));
   const limit = clampLimit(args.limit);
@@ -739,7 +1316,7 @@ async function handleSingleRpc(msg: unknown, ctx: McpContext): Promise<JsonRpcRe
             version: MCP_SERVER_VERSION,
           },
           instructions:
-            'PyIntel Vitalis MCP Server (read-only). Pull authorized user health metrics, workouts, nutrition, labs, goals, and scan metadata. Raw scan images and PIN hashes are never exposed.',
+            'PyIntel Vitalis MCP Server. Pull authorized user health metrics, workouts, nutrition, labs, goals, and scan metadata. Write tools (vitalis_upsert_training_plan, vitalis_upsert_meal_templates, vitalis_log_medication_dose, vitalis_log_workout, vitalis_log_nutrition_entry) require write scope and use optimistic version concurrency. Raw scan images and PIN hashes are never exposed.',
         });
       }
 

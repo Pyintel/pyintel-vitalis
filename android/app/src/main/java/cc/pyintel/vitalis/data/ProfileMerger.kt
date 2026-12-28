@@ -5,15 +5,18 @@ import cc.pyintel.vitalis.domain.BodyScanRecord
 import cc.pyintel.vitalis.domain.CareFollowUp
 import cc.pyintel.vitalis.domain.CareMedication
 import cc.pyintel.vitalis.domain.CarePlanRecord
+import cc.pyintel.vitalis.domain.CyclePlanConfig
 import cc.pyintel.vitalis.domain.DeletedIds
 import cc.pyintel.vitalis.domain.FoodEntry
 import cc.pyintel.vitalis.domain.GoalMilestone
 import cc.pyintel.vitalis.domain.HabitDayLog
 import cc.pyintel.vitalis.domain.LabReportRecord
+import cc.pyintel.vitalis.domain.MealTemplate
 import cc.pyintel.vitalis.domain.NutritionProfileState
 import cc.pyintel.vitalis.domain.RegionalBiometrics
 import cc.pyintel.vitalis.domain.RegionalBiometricsEntry
 import cc.pyintel.vitalis.domain.ScanCalibration
+import cc.pyintel.vitalis.domain.TrainingPlanConfig
 import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.domain.VitalisProfile
 import cc.pyintel.vitalis.domain.WorkoutSetEntry
@@ -106,6 +109,20 @@ object ProfileMerger {
             deletedEntries = deletedNutritionEntries,
             fallbackLocalNewer = localIsNewer,
         )
+        val mergedTrainingPlan = mergeVersionedObject(
+            remoteVal = remote.trainingPlan,
+            localVal = local.trainingPlan,
+            remoteUpdatedAt = remote.trainingPlan?.updatedAt,
+            localUpdatedAt = local.trainingPlan?.updatedAt,
+            fallbackLocalNewer = localIsNewer,
+        )
+        val mergedCyclePlan = mergeVersionedObject(
+            remoteVal = remote.cyclePlan,
+            localVal = local.cyclePlan,
+            remoteUpdatedAt = remote.cyclePlan?.updatedAt,
+            localUpdatedAt = local.cyclePlan?.updatedAt,
+            fallbackLocalNewer = localIsNewer,
+        )
         val mergedCalibration = mergeCalibration(remote.calibration, local.calibration)
 
         val preferred = if (localIsNewer) local else remote
@@ -133,6 +150,8 @@ object ProfileMerger {
             goals = mergedGoals,
             labReports = mergedLabReports,
             carePlans = mergedCarePlans,
+            trainingPlan = mergedTrainingPlan,
+            cyclePlan = mergedCyclePlan,
             calibration = mergedCalibration,
             habits = mergedHabits,
             deletedIds = mergedDeleted,
@@ -328,11 +347,37 @@ object ProfileMerger {
             idSelector = { it.id },
             localPreferred = localNewer,
         ).sortedWith(compareBy({ it.date }, { it.id }))
+        val mergedTemplates = mergeById(
+            remote = r.templates,
+            local = l.templates,
+            deleted = emptySet(),
+            idSelector = { it.id },
+            localPreferred = localNewer,
+        )
         return NutritionProfileState(
             config = mergedConfig,
             entries = mergedEntries,
+            templates = mergedTemplates,
             updatedAt = maxIso(r.updatedAt, l.updatedAt),
         )
+    }
+
+    private fun <T> mergeVersionedObject(
+        remoteVal: T?,
+        localVal: T?,
+        remoteUpdatedAt: String?,
+        localUpdatedAt: String?,
+        fallbackLocalNewer: Boolean,
+    ): T? {
+        if (remoteVal == null && localVal == null) return null
+        if (remoteVal != null && localVal == null) return remoteVal
+        if (remoteVal == null && localVal != null) return localVal
+        val localWins = when {
+            !localUpdatedAt.isNullOrBlank() || !remoteUpdatedAt.isNullOrBlank() ->
+                isNewerOrEqual(localUpdatedAt, remoteUpdatedAt)
+            else -> fallbackLocalNewer
+        }
+        return if (localWins) localVal else remoteVal
     }
 
     private fun mergeRegional(

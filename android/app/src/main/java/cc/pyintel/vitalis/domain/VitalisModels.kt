@@ -123,15 +123,114 @@ data class FoodEntry(
     val carbsG: Double,
     val fatG: Double,
     val fiberG: Double? = null,
+    val sodiumMg: Double? = null,
+    val dairyTagged: Boolean? = null,
+    val templateId: String? = null,
     val loggedAt: String? = null,
     val missing: List<String> = emptyList(),
     val source: String? = null,
 )
 
 @Serializable
+data class MealTemplate(
+    val id: String,
+    val slot: String,
+    val name: String,
+    val calories: Double,
+    val proteinG: Double,
+    val carbsG: Double,
+    val fatG: Double,
+    val fiberG: Double,
+    val sodiumMg: Double,
+    val dairyTagged: Boolean? = null,
+    val ironFriendly: Boolean? = null,
+    val items: List<String> = emptyList(),
+    val notes: String? = null,
+)
+
+@Serializable
 data class NutritionProfileState(
     val config: NutritionConfig? = null,
     val entries: List<FoodEntry> = emptyList(),
+    val templates: List<MealTemplate> = emptyList(),
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class TrainingExercise(
+    val id: String,
+    val name: String,
+    val zone: BodyZone,
+    val targetSets: Int,
+    val repRange: String,
+    val restSeconds: Int,
+    val substitutes: List<String> = emptyList(),
+    val formCues: String = "",
+    val rirTarget: String = "1-2 RIR",
+    val loadType: String? = null, // "upper" | "lower" | "core" | "bodyweight"
+    val defaultWeightKg: Double? = null,
+)
+
+@Serializable
+data class TrainingRoutineDay(
+    val id: String,
+    val day: String,
+    val label: String,
+    val title: String,
+    val focus: String = "",
+    val isTrainingDay: Boolean = false,
+    val durationMinutes: Int? = null,
+    val notes: String? = null,
+    val exercises: List<TrainingExercise> = emptyList(),
+)
+
+@Serializable
+data class TrainingPlanConfig(
+    val id: String,
+    val name: String,
+    val weeklySchedule: List<TrainingRoutineDay> = emptyList(),
+    val bodyweightBackup: List<TrainingExercise> = emptyList(),
+    val notes: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class StepRampPhase(
+    val id: String,
+    val label: String,
+    val startWeek: Int,
+    val endWeek: Int,
+    val minSteps: Int,
+    val maxSteps: Int,
+    val notes: String? = null,
+)
+
+@Serializable
+data class CycleCheckpoint(
+    val id: String,
+    val title: String,
+    val dueDate: String, // ISO date YYYY-MM-DD
+    val category: String = "milestone", // "lab" | "medication" | "milestone" | "other"
+    val provider: String? = null,
+    val notes: String? = null,
+)
+
+@Serializable
+data class CyclePlanConfig(
+    val id: String,
+    val startDate: String, // YYYY-MM-DD
+    val endDate: String, // YYYY-MM-DD
+    val gymStartDate: String, // YYYY-MM-DD
+    val startWeightKg: Double,
+    val milestoneMinKg: Double,
+    val milestoneMaxKg: Double,
+    val longTermGoalKg: Double,
+    val targetWeeklyLossPctMin: Double = 0.5,
+    val targetWeeklyLossPctMax: Double = 1.0,
+    val stepRampPhases: List<StepRampPhase> = emptyList(),
+    val sodiumCapMg: Int = 2000,
+    val checkpoints: List<CycleCheckpoint> = emptyList(),
+    val notes: String? = null,
     val updatedAt: String? = null,
 )
 
@@ -313,6 +412,8 @@ data class VitalisProfile(
     val goals: List<GoalMilestone> = emptyList(),
     val labReports: List<LabReportRecord> = emptyList(),
     val carePlans: List<CarePlanRecord> = emptyList(),
+    val trainingPlan: TrainingPlanConfig? = null,
+    val cyclePlan: CyclePlanConfig? = null,
     val calibration: ScanCalibration = ScanCalibration(),
     val habits: List<HabitDayLog> = emptyList(),
     val deletedIds: DeletedIds = DeletedIds(),
