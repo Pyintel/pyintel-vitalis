@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Biotech
 import androidx.compose.material.icons.rounded.Check
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Lock
@@ -122,6 +124,8 @@ import cc.pyintel.vitalis.domain.UnitSystem
 import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.hardware.BiometricVaultManager
 import cc.pyintel.vitalis.ui.VitalisViewModel
+import cc.pyintel.vitalis.ui.components.CameraBreathingTool
+import cc.pyintel.vitalis.ui.components.CameraPulseTool
 import cc.pyintel.vitalis.ui.components.formatSignedUs
 import cc.pyintel.vitalis.ui.components.formatUs
 import cc.pyintel.vitalis.ui.components.parseDecimalUs
@@ -137,6 +141,8 @@ import kotlin.math.abs
 import kotlin.math.round
 
 private enum class ToolsTab(val label: String) {
+    CAMERA_PULSE("Camera Pulse"),
+    CAMERA_BREATHING("Breathing Rate"),
     LABS("Labs"),
     CARE_PLAN("Care Plan & Meds"),
     NAVY("Navy BF%"),
@@ -522,6 +528,24 @@ fun ToolsScreen(
             )
 
             ToolsHubGroup(
+                title = "Camera vitals",
+                items = listOf(
+                    ToolsHubItem(
+                        icon = Icons.Rounded.Favorite,
+                        title = "Pulse & HRV (Camera)",
+                        subtitle = "Fingertip PPG · Rear camera & flash",
+                        onClick = { selectedTab = ToolsTab.CAMERA_PULSE },
+                    ),
+                    ToolsHubItem(
+                        icon = Icons.Rounded.Air,
+                        title = "Breathing Rate (Camera)",
+                        subtitle = "Chest motion · Front camera",
+                        onClick = { selectedTab = ToolsTab.CAMERA_BREATHING },
+                    ),
+                ),
+            )
+
+            ToolsHubGroup(
                 title = "Body & training tools",
                 items = listOf(
                     ToolsHubItem(
@@ -625,6 +649,10 @@ fun ToolsScreen(
         }
 
         when (tab) {
+            ToolsTab.CAMERA_PULSE -> CameraPulseTool(viewModel)
+
+            ToolsTab.CAMERA_BREATHING -> CameraBreathingTool(viewModel)
+
             ToolsTab.LABS -> LabsTabContent(profile.labReports)
 
             ToolsTab.CARE_PLAN -> CarePlanTabContent(

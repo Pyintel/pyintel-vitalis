@@ -561,26 +561,20 @@ fun TrendsScreen(
             }
         }
 
-        // 2. Minimalist Chart Card (smooth bezier Canvas + bottom timeframe strip)
+        // 2. Frameless Chart (matches screen background, Robinhood / Apple Stocks style)
         item {
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = cardBorder,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                val lineColor = if (metric.usesWarmAccent) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-                val rawColor = lineColor.copy(alpha = 0.42f)
-                val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                val surfaceColor = MaterialTheme.colorScheme.surface
-                val refColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+            val lineColor = if (metric.usesWarmAccent) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+            val rawColor = lineColor.copy(alpha = 0.42f)
+            val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            val surfaceColor = MaterialTheme.colorScheme.background
+            val refColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                     if (trend.series.isEmpty()) {
                         Box(
                             modifier = Modifier
@@ -905,7 +899,6 @@ fun TrendsScreen(
                         }
                     }
                 }
-            }
         }
 
         // 3. Compact Grouped "Insights" Card
