@@ -25,7 +25,6 @@ import type {
 } from '../types/health';
 import { calculateBmi, sortMeasurementsChronologically } from '../utils/bmiMath';
 import { NUTRITION_LEGACY_STORAGE_KEY, type NutritionState } from '../utils/nutrition';
-import { applyUserPlanToProfile, PLAN_OWNER_SUB } from '../utils/userPlanData';
 import {
   EMPTY_PROFILE,
   labReportContentKey,
@@ -113,7 +112,6 @@ interface HealthContextValue {
   deleteFoodEntry: (id: string) => void;
   updateTrainingPlan: (plan: TrainingPlanConfig | null) => void;
   updateCyclePlan: (plan: CyclePlanConfig | null) => void;
-  applyUserPlan: (sub: string) => { applied: boolean; reason?: string };
   importMeasurements: (items: NewMeasurementInput[]) => number;
   deleteMeasurement: (id: string) => void;
   addWorkoutSet: (input: NewWorkoutSetInput) => void;
@@ -804,30 +802,6 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
     [persist, showToast]
   );
 
-  const applyUserPlan = useCallback(
-    (sub: string): { applied: boolean; reason?: string } => {
-      if (sub !== PLAN_OWNER_SUB) {
-        return {
-          applied: false,
-          reason: `Saved plan import is only available for ${PLAN_OWNER_SUB}.`,
-        };
-      }
-      try {
-        const nowIso = new Date().toISOString();
-        const next = applyUserPlanToProfile(profileRef.current, sub, nowIso);
-        persist(next);
-        showToast('Saved plan imported');
-        return { applied: true };
-      } catch (err) {
-        return {
-          applied: false,
-          reason: err instanceof Error ? err.message : 'Failed to apply saved plan.',
-        };
-      }
-    },
-    [persist, showToast]
-  );
-
   const importMeasurements = useCallback(
     (items: NewMeasurementInput[]): number => {
       if (items.length === 0) return 0;
@@ -1506,7 +1480,6 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
         deleteFoodEntry,
         updateTrainingPlan,
         updateCyclePlan,
-        applyUserPlan,
         importMeasurements,
         deleteMeasurement,
         addWorkoutSet,
