@@ -339,14 +339,13 @@ fun VitalisApp(
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
-                                0.56f to MaterialTheme.colorScheme.background.copy(alpha = 0.68f),
-                                0.82f to MaterialTheme.colorScheme.background.copy(alpha = 0.24f),
+                                0.0f to MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+                                0.86f to MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
                                 1.0f to Color.Transparent,
                             ),
                         ),
                     )
-                    .padding(bottom = 28.dp),
+                    .padding(bottom = 8.dp),
             ) {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -494,25 +493,6 @@ fun VitalisApp(
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
-                            }
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.78f else 0.85f),
-                            shadowElevation = if (isDark) 0.dp else 2.dp,
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.22f),
-                            ),
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            IconButton(onClick = { viewModel.cycleTheme() }) {
-                                Icon(
-                                    imageVector = themeIcon,
-                                    contentDescription = "Cycle theme",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
                             }
                         }
                         Button(

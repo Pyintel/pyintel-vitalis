@@ -75,6 +75,10 @@ import cc.pyintel.vitalis.domain.NutritionConfig
 import cc.pyintel.vitalis.domain.PlanHelper
 import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.ui.VitalisViewModel
+import cc.pyintel.vitalis.ui.components.VitalisDetailSheet
+import cc.pyintel.vitalis.ui.components.VitalisHairlineDivider
+import cc.pyintel.vitalis.ui.components.VitalisInfoLink
+import cc.pyintel.vitalis.ui.components.VitalisKeyValueRow
 import cc.pyintel.vitalis.ui.components.formatUs
 import cc.pyintel.vitalis.ui.components.parseDecimalUs
 import cc.pyintel.vitalis.ui.theme.VitalisMono
@@ -122,6 +126,8 @@ fun NutritionScreen(
 
     var activeTab by remember { mutableStateOf(NutritionTab.TODAY) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var showTargetsSheet by remember { mutableStateOf(false) }
+    var showAddFoodSheet by remember { mutableStateOf(false) }
     var expandedTemplateIds by remember { mutableStateOf(setOf<String>()) }
     var warningsExpanded by remember { mutableStateOf(false) }
 
@@ -212,7 +218,17 @@ fun NutritionScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Today ($today)", style = MaterialTheme.typography.titleMedium)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Today ($today)", style = MaterialTheme.typography.titleMedium)
+                                VitalisInfoLink(
+                                    text = "Targets & notes",
+                                    onClick = { showTargetsSheet = true },
+                                )
+                            }
                             MacroBar("Calories", totalCal, targets?.calories, "kcal")
                             MacroBar("Protein", totalPro, targets?.proteinG, "g")
                             MacroBar("Carbs", totalCarb, targets?.carbsG, "g")
@@ -232,136 +248,28 @@ fun NutritionScreen(
                     }
                 }
 
-                // Quick add food
+                // Primary action row freeing Today screen for logged meals
                 item {
-                    Card(
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = cardBorder,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Quick Add Food", style = MaterialTheme.typography.titleMedium)
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                meals.forEach { slot ->
-                                    val selected = meal == slot
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .clickable { meal = slot },
-                                    ) {
-                                        Text(
-                                            slot,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            OutlinedTextField(
-                                value = name,
-                                onValueChange = { name = it },
-                                label = { Text("Food name") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth(),
+                        Button(
+                            onClick = { showAddFoodSheet = true },
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add Food", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                        if (templates.isNotEmpty()) {
+                            VitalisInfoLink(
+                                text = "Templates",
+                                showInfoIcon = false,
+                                onClick = { activeTab = NutritionTab.TEMPLATES },
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = calories,
-                                    onValueChange = { calories = it },
-                                    label = { Text("kcal") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                OutlinedTextField(
-                                    value = protein,
-                                    onValueChange = { protein = it },
-                                    label = { Text("P (g)") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                OutlinedTextField(
-                                    value = carbs,
-                                    onValueChange = { carbs = it },
-                                    label = { Text("C (g)") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                OutlinedTextField(
-                                    value = fat,
-                                    onValueChange = { fat = it },
-                                    label = { Text("F (g)") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                OutlinedTextField(
-                                    value = sodium,
-                                    onValueChange = { sodium = it },
-                                    label = { Text("Sodium (mg)") },
-                                    placeholder = { Text("Optional") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                FilterChip(
-                                    selected = dairyTagged,
-                                    onClick = { dairyTagged = !dairyTagged },
-                                    label = { Text("Dairy") },
-                                )
-                            }
-                            Button(
-                                onClick = {
-                                    val cal = calories.parseDecimalUs() ?: return@Button
-                                    if (name.isBlank()) return@Button
-                                    viewModel.addFoodEntry(
-                                        date = today,
-                                        meal = meal,
-                                        name = name,
-                                        calories = cal,
-                                        proteinG = protein.parseDecimalUs() ?: 0.0,
-                                        carbsG = carbs.parseDecimalUs() ?: 0.0,
-                                        fatG = fat.parseDecimalUs() ?: 0.0,
-                                        sodiumMg = sodium.parseDecimalUs(),
-                                        dairyTagged = if (dairyTagged) true else null,
-                                    )
-                                    name = ""
-                                    calories = ""
-                                    protein = ""
-                                    carbs = ""
-                                    fat = ""
-                                    sodium = ""
-                                    dairyTagged = false
-                                },
-                                enabled = name.isNotBlank() && (calories.parseDecimalUs() ?: -1.0) >= 0.0,
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null)
-                                Text("  Add to $meal")
-                            }
                         }
                     }
                 }
@@ -540,6 +448,233 @@ fun NutritionScreen(
         }
     }
 
+    if (showTargetsSheet) {
+        VitalisDetailSheet(
+            title = "Nutrition Targets & Care Notes",
+            subtitle = config?.goal?.replace('_', ' ')?.replaceFirstChar { it.uppercase() } ?: "Daily targets & timing guidance",
+            onDismiss = { showTargetsSheet = false },
+        ) {
+            Text(
+                "Sodium Cap Breakdown",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            VitalisKeyValueRow("Daily cap", "${sodiumSummary.capMg.roundToInt()} mg")
+            VitalisKeyValueRow(
+                label = "Logged today",
+                value = "${sodiumSummary.totalMg.roundToInt()} mg (${sodiumSummary.pctOfCap}%)",
+                valueColor = when (sodiumSummary.status) {
+                    "over" -> MaterialTheme.colorScheme.error
+                    "approaching" -> Color(0xFFD97706)
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+            )
+            if (sodiumSummary.overageMg > 0.0) {
+                VitalisKeyValueRow(
+                    label = "Over cap by",
+                    value = "${sodiumSummary.overageMg.roundToInt()} mg",
+                    valueColor = MaterialTheme.colorScheme.error,
+                )
+            } else {
+                VitalisKeyValueRow(
+                    label = "Remaining",
+                    value = "${sodiumSummary.remainingMg.roundToInt()} mg",
+                )
+            }
+            VitalisKeyValueRow(
+                label = "Tracked entries",
+                value = "${sodiumSummary.trackedCount}/${sodiumSummary.entryCount}",
+            )
+
+            if (targets != null) {
+                VitalisHairlineDivider()
+                Text(
+                    "Macro Targets",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                VitalisKeyValueRow("Calories", "${targets.calories.roundToInt()} kcal")
+                targets.proteinG?.let { VitalisKeyValueRow("Protein", "${it.roundToInt()} g") }
+                targets.carbsG?.let { VitalisKeyValueRow("Carbs", "${it.roundToInt()} g") }
+                targets.fatG?.let { VitalisKeyValueRow("Fat", "${it.roundToInt()} g") }
+                targets.fiberG?.let { VitalisKeyValueRow("Fiber", "${it.roundToInt()} g") }
+                targets.waterMl?.let { VitalisKeyValueRow("Water", "${it.roundToInt()} mL") }
+            }
+
+            if (dietNotes.isNotEmpty() || !config?.notes.isNullOrBlank()) {
+                VitalisHairlineDivider()
+                Text(
+                    "Care Plan Diet Notes",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                dietNotes.forEach { note ->
+                    Text(
+                        "• $note",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                config?.notes?.takeIf { it.isNotBlank() }?.let { note ->
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            VitalisHairlineDivider()
+            Text(
+                "Iron & Dairy Timing",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    "Calcium in dairy can reduce iron absorption. Keep dairy-containing meals or drinks spaced at least 2 hours from iron supplements or iron-focused meals. Tag foods containing dairy when logging to get automatic timing alerts.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+    }
+
+    if (showAddFoodSheet) {
+        VitalisDetailSheet(
+            title = "Add Food",
+            subtitle = "Logging to $meal · $today",
+            onDismiss = { showAddFoodSheet = false },
+        ) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                meals.forEach { slot ->
+                    val selected = meal == slot
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { meal = slot },
+                    ) {
+                        Text(
+                            slot,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Food name") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = calories,
+                    onValueChange = { calories = it },
+                    label = { Text("kcal") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = protein,
+                    onValueChange = { protein = it },
+                    label = { Text("P (g)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = carbs,
+                    onValueChange = { carbs = it },
+                    label = { Text("C (g)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = fat,
+                    onValueChange = { fat = it },
+                    label = { Text("F (g)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                OutlinedTextField(
+                    value = sodium,
+                    onValueChange = { sodium = it },
+                    label = { Text("Sodium (mg)") },
+                    placeholder = { Text("Optional") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f),
+                )
+                FilterChip(
+                    selected = dairyTagged,
+                    onClick = { dairyTagged = !dairyTagged },
+                    label = { Text("Dairy") },
+                )
+            }
+            Button(
+                onClick = {
+                    val cal = calories.parseDecimalUs() ?: return@Button
+                    if (name.isBlank()) return@Button
+                    viewModel.addFoodEntry(
+                        date = today,
+                        meal = meal,
+                        name = name,
+                        calories = cal,
+                        proteinG = protein.parseDecimalUs() ?: 0.0,
+                        carbsG = carbs.parseDecimalUs() ?: 0.0,
+                        fatG = fat.parseDecimalUs() ?: 0.0,
+                        sodiumMg = sodium.parseDecimalUs(),
+                        dairyTagged = if (dairyTagged) true else null,
+                    )
+                    name = ""
+                    calories = ""
+                    protein = ""
+                    carbs = ""
+                    fat = ""
+                    sodium = ""
+                    dairyTagged = false
+                    showAddFoodSheet = false
+                },
+                enabled = name.isNotBlank() && (calories.parseDecimalUs() ?: -1.0) >= 0.0,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null)
+                Text("  Save to $meal", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
     if (showImportDialog) {
         MealTemplatesImportDialog(
             config = config,
@@ -608,17 +743,25 @@ private fun IronDairyWarningStrip(
     onToggle: () -> Unit,
 ) {
     val hasStrongWarning = warnings.any { it.severity == "warning" }
-    val bg = if (hasStrongWarning) MaterialTheme.colorScheme.errorContainer else Color(0xFFFFF3CD).copy(alpha = 0.9f)
-    val tint = if (hasStrongWarning) MaterialTheme.colorScheme.onErrorContainer else Color(0xFF7A4F01)
+    val bg = if (hasStrongWarning) {
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+    } else {
+        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f)
+    }
+    val tint = if (hasStrongWarning) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = bg,
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onToggle() },
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -627,22 +770,32 @@ private fun IronDairyWarningStrip(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                 ) {
-                    Icon(Icons.Rounded.Warning, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Warning, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
                     Text(
                         "${warnings.size} Iron / Dairy timing note${if (warnings.size == 1) "" else "s"}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = tint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Icon(
-                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (expanded) {
+                    Icon(
+                        Icons.Rounded.ExpandLess,
+                        contentDescription = "Collapse",
+                        tint = tint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else {
+                    VitalisInfoLink(
+                        text = "Why?",
+                        onClick = onToggle,
+                        tint = tint,
+                    )
+                }
             }
             AnimatedVisibility(visible = expanded) {
                 Column(

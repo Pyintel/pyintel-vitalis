@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +35,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SyncProblem
 import androidx.compose.material3.AlertDialog
@@ -73,6 +73,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.pyintel.vitalis.domain.BodyMeasurement
@@ -83,6 +84,12 @@ import cc.pyintel.vitalis.domain.UnitSystem
 import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.ui.VitalisViewModel
 import cc.pyintel.vitalis.ui.components.IsoDatePickerField
+import cc.pyintel.vitalis.ui.components.VitalisDetailSheet
+import cc.pyintel.vitalis.ui.components.VitalisGroupedCard
+import cc.pyintel.vitalis.ui.components.VitalisHairlineDivider
+import cc.pyintel.vitalis.ui.components.VitalisInfoLink
+import cc.pyintel.vitalis.ui.components.VitalisKeyValueRow
+import cc.pyintel.vitalis.ui.components.VitalisSummaryRow
 import cc.pyintel.vitalis.ui.components.formatSignedUs
 import cc.pyintel.vitalis.ui.components.formatUs
 import cc.pyintel.vitalis.ui.components.parseDecimalUs
@@ -123,6 +130,16 @@ private enum class RegionalHistoryFilter(val label: String) {
     TAPE("Tape"),
 }
 
+private enum class TrendsSheet {
+    VELOCITY,
+    CYCLE,
+    PARTIAL_SYNC,
+    BP,
+    SLEEP,
+    REGIONAL_HISTORY,
+    ALL_CHECKINS,
+}
+
 private fun buildSmoothPath(points: List<Offset>): Path {
     val path = Path()
     if (points.isEmpty()) return path
@@ -154,6 +171,7 @@ fun TrendsScreen(
     var smoothWindow by remember { mutableIntStateOf(7) }
     var regionalFilter by remember { mutableStateOf(RegionalHistoryFilter.ALL) }
     var selectedIdx by remember(metric, timeframe, smoothWindow) { mutableStateOf<Int?>(null) }
+    var activeSheet by remember { mutableStateOf<TrendsSheet?>(null) }
     var pendingDelete by remember { mutableStateOf<BodyMeasurement?>(null) }
     var editingEntry by remember { mutableStateOf<BodyMeasurement?>(null) }
 
@@ -345,7 +363,12 @@ fun TrendsScreen(
         context.startActivity(Intent.createChooser(intent, "Share Doctor Summary"))
     }
 
-    val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+    val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+    val valueDigits = if (metric == TrendMetric.STEPS) 0 else 1
+    val slopeDigits = if (metric == TrendMetric.STEPS) 0 else 2
+    val hasSleepInsight = metric == TrendMetric.SLEEP || weeklySleep.nightsLogged > 0
+    val hasRegionalInsight = profile.regionalHistory.isNotEmpty()
+    val hasAnyInsight = bpSummary != null || hasSleepInsight || hasRegionalInsight
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -353,24 +376,23 @@ fun TrendsScreen(
             start = 16.dp,
             end = 16.dp,
             top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + 20.dp,
+            bottom = contentPadding.calculateBottomPadding() + 24.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // 1. Compact Header + Metric Pill Strip + Frameless Hero Metric Block
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "LONGITUDINAL BIOMETRICS",
-                    style = MaterialTheme.typography.labelSmall,
-                    letterSpacing = 1.2.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Trends & Velocity", style = MaterialTheme.typography.headlineMedium)
+                    Text(
+                        text = "Trends",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.surface,
@@ -380,7 +402,7 @@ fun TrendsScreen(
                             .clickable(onClick = ::shareDoctorSummary),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
@@ -388,19 +410,24 @@ fun TrendsScreen(
                                 Icons.Rounded.Share,
                                 contentDescription = "Share doctor summary",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(14.dp),
                             )
-                            Text("Summary", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                "Summary",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 }
 
-                // Sleek scrollable metric pill strip (all 13 metrics matching web)
+                // Scrollable metric pill strip (all 13 TrendMetric options)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     TrendMetric.entries.forEach { m ->
                         val active = metric == m
@@ -417,99 +444,116 @@ fun TrendsScreen(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             )
                         }
                     }
                 }
 
-                // KPI Velocity Strip
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                // Frameless Hero Metric Block (Robinhood / Apple Health style)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = cardBorder,
-                        modifier = Modifier.weight(1f),
+                    val latestVal = trend.series.lastOrNull()?.smoothed
+                    val slope = trend.weeklySlope
+                    val deltaColor = when {
+                        slope == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                        slope < 0 -> MaterialTheme.colorScheme.secondary
+                        slope > 0 -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
                             Text(
-                                if (smoothWindow > 0) "${smoothWindow}d Avg" else "Latest",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                trend.series.lastOrNull()?.let {
-                                    val digits = if (metric == TrendMetric.STEPS) 0 else 1
-                                    "${it.smoothed.formatUs(digits)} $unit".trim()
-                                } ?: "--",
+                                text = latestVal?.formatUs(valueDigits) ?: "--",
                                 fontFamily = VitalisMono,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontSize = 16.sp,
-                                color = if (metric.usesWarmAccent) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                fontSize = 34.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.8).sp,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                             )
-                        }
-                    }
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = cardBorder,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                "Rate / Wk",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                val slope = trend.weeklySlope
-                                if (slope != null && slope < 0) {
-                                    Icon(
-                                        Icons.AutoMirrored.Rounded.TrendingDown,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                } else if (slope != null && slope > 0) {
-                                    Icon(
-                                        Icons.AutoMirrored.Rounded.TrendingUp,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.tertiary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
+                            if (unit.isNotEmpty() && latestVal != null) {
                                 Text(
-                                    slope?.formatSignedUs(if (metric == TrendMetric.STEPS) 0 else 2) ?: "--",
+                                    text = unit,
                                     fontFamily = VitalisMono,
-                                    style = MaterialTheme.typography.titleMedium,
                                     fontSize = 15.sp,
-                                    maxLines = 1,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 5.dp),
                                 )
                             }
                         }
+
+                        if (slope != null) {
+                            Surface(
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                                shape = RoundedCornerShape(50),
+                                color = deltaColor.copy(alpha = 0.14f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    if (slope < 0) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.TrendingDown,
+                                            contentDescription = null,
+                                            tint = deltaColor,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    } else if (slope > 0) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.TrendingUp,
+                                            contentDescription = null,
+                                            tint = deltaColor,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = "${slope.formatSignedUs(slopeDigits)}${if (unit.isNotEmpty()) " $unit" else ""}/wk",
+                                        fontFamily = VitalisMono,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = deltaColor,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = cardBorder,
-                        modifier = Modifier.weight(1f),
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                "ETA",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        VitalisInfoLink(
+                            text = "${if (smoothWindow > 0) "${smoothWindow}d avg" else "Raw"} · Velocity",
+                            onClick = { activeSheet = TrendsSheet.VELOCITY },
+                        )
+                        if (cyclePlan != null && cycleStatus != null && rollingWeightTrend != null) {
+                            VitalisInfoLink(
+                                text = "Cycle D${cycleStatus.currentDay}/${cycleStatus.totalDays} · W${cycleStatus.currentWeek}",
+                                onClick = { activeSheet = TrendsSheet.CYCLE },
                             )
-                            Text(
-                                etaWeeks?.let { "${it.formatUs(1)}w" } ?: "--",
-                                fontFamily = VitalisMono,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontSize = 16.sp,
-                                maxLines = 1,
+                        }
+                        if (partialSync.isPartial) {
+                            VitalisInfoLink(
+                                text = "Partial sync · Why?",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                onClick = { activeSheet = TrendsSheet.PARTIAL_SYNC },
                             )
                         }
                     }
@@ -517,105 +561,39 @@ fun TrendsScreen(
             }
         }
 
-        if (partialSync.isPartial) {
-            item {
-                PartialSyncChipBanner(partialSync = partialSync)
-            }
-        }
-
-        if (cyclePlan != null && cycleStatus != null && rollingWeightTrend != null) {
-            item {
-                CycleStepRampCard(
-                    cyclePlan = cyclePlan,
-                    status = cycleStatus,
-                    weightTrend = rollingWeightTrend,
-                    isImp = isImp,
-                    cardBorder = cardBorder,
-                )
-            }
-        }
-
-        // Smooth Gradient Bezier Area Chart Card (interactive touch tooltip!)
+        // 2. Minimalist Chart Card (smooth bezier Canvas + bottom timeframe strip)
         item {
             Card(
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = cardBorder,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 val lineColor = if (metric.usesWarmAccent) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
                 val rawColor = lineColor.copy(alpha = 0.42f)
-                val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                 val surfaceColor = MaterialTheme.colorScheme.surface
                 val refColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // Timeframe + Smoothing control bar
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TrendTimeframe.entries.forEach { tf ->
-                                val active = timeframe == tf
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .clickable { timeframe = tf },
-                                ) {
-                                    Text(
-                                        text = tf.label,
-                                        fontFamily = VitalisMono,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf(0 to "Off", 7 to "7d", 28 to "28d").forEach { (win, label) ->
-                                val active = smoothWindow == win
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .clickable { smoothWindow = win },
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontFamily = VitalisMono,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (active) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     if (trend.series.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(210.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 Text(
                                     "No ${metric.label.lowercase()} history in this range",
                                     style = MaterialTheme.typography.titleMedium,
@@ -654,9 +632,8 @@ fun TrendsScreen(
                         val startLabel = VitalisMath.formatDateTimeLabel(trend.series.first().date)
                         val endLabel = VitalisMath.formatDateTimeLabel(trend.series.last().date)
                         val activePoint = selectedIdx?.let { trend.series.getOrNull(it) }
-                        val digits = if (metric == TrendMetric.STEPS) 0 else 1
 
-                        // Interactive floating tooltip banner (shows when tapping/dragging on chart)
+                        // Interactive scrubbing tooltip & legend row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -666,8 +643,11 @@ fun TrendsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(rawColor))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(rawColor))
                                     Text(
                                         "Raw${if (unit.isNotEmpty()) " ($unit)" else ""}",
                                         style = MaterialTheme.typography.labelSmall,
@@ -675,8 +655,17 @@ fun TrendsScreen(
                                     )
                                 }
                                 if (smoothWindow > 0 && trend.series.size >= 2) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        Box(modifier = Modifier.width(14.dp).height(3.dp).clip(RoundedCornerShape(50)).background(lineColor))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(12.dp)
+                                                .height(2.5.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(lineColor),
+                                        )
                                         Text(
                                             "${smoothWindow}d avg",
                                             style = MaterialTheme.typography.labelSmall,
@@ -692,7 +681,7 @@ fun TrendsScreen(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 ) {
                                     Text(
-                                        text = "${VitalisMath.formatDateTimeLabel(activePoint.date)} · ${activePoint.raw.formatUs(digits)} $unit".trim(),
+                                        text = "${VitalisMath.formatDateTimeLabel(activePoint.date)} · ${activePoint.raw.formatUs(valueDigits)} $unit".trim(),
                                         fontFamily = VitalisMono,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -704,7 +693,7 @@ fun TrendsScreen(
                                 Text(
                                     text = "Tap chart to inspect",
                                     fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                                 )
                             }
                         }
@@ -723,9 +712,9 @@ fun TrendsScreen(
                                 verticalArrangement = Arrangement.SpaceBetween,
                                 horizontalAlignment = Alignment.End,
                             ) {
-                                Text(maxV.formatUs(digits), fontFamily = VitalisMono, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                Text(midV.formatUs(digits), fontFamily = VitalisMono, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                Text(minV.formatUs(digits), fontFamily = VitalisMono, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Text(maxV.formatUs(valueDigits), fontFamily = VitalisMono, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Text(midV.formatUs(valueDigits), fontFamily = VitalisMono, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Text(minV.formatUs(valueDigits), fontFamily = VitalisMono, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Canvas(
@@ -807,7 +796,7 @@ fun TrendsScreen(
                                 val smoothLinePath = buildSmoothPath(smoothPoints)
                                 val rawLinePath = buildSmoothPath(rawPoints)
 
-                                // Vertical gradient fill beneath the smooth curve (Recharts-style!)
+                                // Vertical gradient fill beneath the smooth curve
                                 if (fillSource.size >= 2) {
                                     val fillPath = buildSmoothPath(fillSource).apply {
                                         lineTo(fillSource.last().x, size.height)
@@ -886,228 +875,402 @@ fun TrendsScreen(
                             }
                         }
                     }
+
+                    VitalisHairlineDivider()
+
+                    // Clean bottom timeframe selector strip (1M · 3M · YTD · 1Y · ALL)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TrendTimeframe.entries.forEach { tf ->
+                            val active = timeframe == tf
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { timeframe = tf },
+                            ) {
+                                Text(
+                                    text = tf.label,
+                                    fontFamily = VitalisMono,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        if (bpSummary != null) {
+        // 3. Compact Grouped "Insights" Card
+        if (hasAnyInsight) {
             item {
-                BpInsightsCard(summary = bpSummary, cardBorder = cardBorder)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Insights",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 2.dp),
+                    )
+                    VitalisGroupedCard {
+                        var rendered = false
+                        if (bpSummary != null) {
+                            rendered = true
+                            VitalisSummaryRow(
+                                title = "Blood Pressure",
+                                value = "${bpSummary.avgSystolic}/${bpSummary.avgDiastolic}",
+                                subtitle = "${bpSummary.totalReadings} reading${if (bpSummary.totalReadings == 1) "" else "s"}",
+                                icon = Icons.Rounded.Favorite,
+                                iconTint = MaterialTheme.colorScheme.tertiary,
+                                badge = bpSummary.category,
+                                badgeIsWarning = bpSummary.category != "Normal",
+                                onClick = { activeSheet = TrendsSheet.BP },
+                            )
+                        }
+                        if (hasSleepInsight) {
+                            if (rendered) VitalisHairlineDivider()
+                            rendered = true
+                            val sleepDebtLabel = when {
+                                weeklySleep.nightsLogged == 0 -> "No data"
+                                weeklySleep.deficitHours > 0.0 -> "-${weeklySleep.deficitHours.formatUs(1)}h debt"
+                                weeklySleep.deficitHours < 0.0 -> "+${abs(weeklySleep.deficitHours).formatUs(1)}h surplus"
+                                else -> "On target"
+                            }
+                            VitalisSummaryRow(
+                                title = "Weekly Sleep",
+                                value = "${weeklySleep.avgHours?.formatUs(1) ?: "--"}h avg",
+                                subtitle = "${weeklySleep.nightsLogged}/7 nights",
+                                icon = Icons.Rounded.Bedtime,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                badge = sleepDebtLabel,
+                                badgeIsWarning = weeklySleep.nightsLogged > 0 && weeklySleep.deficitHours > 0.0,
+                                onClick = { activeSheet = TrendsSheet.SLEEP },
+                            )
+                        }
+                        if (hasRegionalInsight) {
+                            if (rendered) VitalisHairlineDivider()
+                            VitalisSummaryRow(
+                                title = "Regional Vitals Log",
+                                value = "${profile.regionalHistory.size} ${if (profile.regionalHistory.size == 1) "entry" else "entries"}",
+                                icon = Icons.Rounded.MonitorHeart,
+                                iconTint = MaterialTheme.colorScheme.secondary,
+                                onClick = { activeSheet = TrendsSheet.REGIONAL_HISTORY },
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        if (metric == TrendMetric.SLEEP || weeklySleep.nightsLogged > 0) {
-            item {
-                WeeklySleepReportCard(
-                    report = weeklySleep,
-                    correlation = sleepCorrelation,
-                    cardBorder = cardBorder,
+        // 4. Compact "Recent Check-Ins" (top 3 inline + "View all N" sheet)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Recent Check-Ins",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (reversedMeasurements.isNotEmpty()) {
+                        VitalisInfoLink(
+                            text = "View all ${reversedMeasurements.size}",
+                            showInfoIcon = false,
+                            onClick = { activeSheet = TrendsSheet.ALL_CHECKINS },
+                        )
+                    }
+                }
+
+                VitalisGroupedCard {
+                    if (reversedMeasurements.isEmpty()) {
+                        Text(
+                            text = "No check-ins logged yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+                        )
+                    } else {
+                        val preview = reversedMeasurements.take(3)
+                        preview.forEachIndexed { idx, m ->
+                            if (idx > 0) VitalisHairlineDivider()
+                            CheckInHistoryRow(
+                                entry = m,
+                                isImp = isImp,
+                                onEdit = { editingEntry = m },
+                                onDelete = { pendingDelete = m },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Progressive Disclosure Bottom Sheets
+    when (activeSheet) {
+        TrendsSheet.VELOCITY -> {
+            VitalisDetailSheet(
+                title = "Velocity & Smoothing",
+                subtitle = "${metric.label} · ${timeframe.label} window",
+                onDismiss = { activeSheet = null },
+            ) {
+                Text(
+                    text = "Smoothing Window",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(0 to "Off", 7 to "7d", 28 to "28d").forEach { (win, label) ->
+                        val active = smoothWindow == win
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .clickable { smoothWindow = win },
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 9.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontFamily = VitalisMono,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                VitalisHairlineDivider()
+                val latestPoint = trend.series.lastOrNull()
+                val unitSuffix = if (unit.isNotEmpty()) " $unit" else ""
+                VitalisKeyValueRow(
+                    label = if (smoothWindow > 0) "Latest (${smoothWindow}d avg)" else "Latest",
+                    value = latestPoint?.let { "${it.smoothed.formatUs(valueDigits)}$unitSuffix" } ?: "--",
+                    valueColor = if (metric.usesWarmAccent) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                )
+                if (smoothWindow > 0 && latestPoint != null) {
+                    VitalisKeyValueRow(
+                        label = "Latest raw",
+                        value = "${latestPoint.raw.formatUs(valueDigits)}$unitSuffix",
+                    )
+                }
+                val slope = trend.weeklySlope
+                VitalisKeyValueRow(
+                    label = "Rate / week",
+                    value = slope?.let { "${it.formatSignedUs(slopeDigits)}$unitSuffix/wk" } ?: "--",
+                    valueColor = when {
+                        slope == null -> MaterialTheme.colorScheme.onSurface
+                        slope < 0 -> MaterialTheme.colorScheme.secondary
+                        slope > 0 -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                )
+                VitalisKeyValueRow(
+                    label = "Net change (${timeframe.label})",
+                    value = trend.totalDelta?.let { "${it.formatSignedUs(slopeDigits)}$unitSuffix" } ?: "--",
+                )
+                if (metric == TrendMetric.WEIGHT) {
+                    VitalisKeyValueRow(
+                        label = "Target ETA",
+                        value = etaWeeks?.let { "${it.formatUs(1)} wks" } ?: "--",
+                    )
+                }
+                VitalisKeyValueRow(
+                    label = "Data points",
+                    value = "${trend.series.size}",
+                )
+                Text(
+                    text = "Rolling averages filter day-to-day water and noise so underlying velocity is easier to read. Slope is calculated via linear regression over the selected timeframe.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
 
-        item {
-            Text(
-                "Check-In History (${reversedMeasurements.size})",
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-
-        items(items = reversedMeasurements, key = { it.id }) { m ->
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = cardBorder,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+        TrendsSheet.CYCLE -> {
+            if (cyclePlan != null && cycleStatus != null && rollingWeightTrend != null) {
+                VitalisDetailSheet(
+                    title = "90-Day Cycle & Step Ramp",
+                    subtitle = "Day ${cycleStatus.currentDay} of ${cycleStatus.totalDays} · Week ${cycleStatus.currentWeek}",
+                    onDismiss = { activeSheet = null },
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                "BMI ${m.bmi.formatUs(1)}",
-                                fontFamily = VitalisMono,
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                            ) {
-                                Text(
-                                    VitalisMath.classifyBmi(m.bmi),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                        val wt = if (isImp) "${VitalisMath.kgToLbs(m.weightKg).formatUs(1)} lb" else "${m.weightKg.formatUs(1)} kg"
-                        val extra = buildString {
-                            m.waistCm?.let {
-                                append(if (isImp) " · W ${VitalisMath.cmToInches(it).formatUs(1)} in" else " · W ${it.formatUs(1)} cm")
-                            }
-                            m.restingHrBpm?.let { append(" · $it bpm") }
-                            m.bodyFatPct?.let { append(" · ${it.formatUs(1)}% BF") }
-                        }
-                        Text(
-                            "${VitalisMath.formatDateTimeLabel(m.recordedAt)} · $wt$extra",
-                            fontFamily = VitalisMono,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        m.notes?.takeIf { it.isNotBlank() }?.let { note ->
-                            Text(
-                                note,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Row {
-                        IconButton(onClick = { editingEntry = m }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit check-in", tint = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(onClick = { pendingDelete = m }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete check-in", tint = MaterialTheme.colorScheme.error)
-                        }
-                    }
+                    CycleStepRampCard(
+                        cyclePlan = cyclePlan,
+                        status = cycleStatus,
+                        weightTrend = rollingWeightTrend,
+                        isImp = isImp,
+                        cardBorder = cardBorder,
+                        embedded = true,
+                    )
                 }
             }
         }
 
-        if (profile.regionalHistory.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "Vitals & Regional History (${filteredRegionalHistory.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        RegionalHistoryFilter.entries.forEach { f ->
-                            FilterChip(
-                                selected = regionalFilter == f,
-                                onClick = { regionalFilter = f },
-                                label = { Text(f.label) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            items(items = filteredRegionalHistory, key = { "rh-${it.id}" }) { entry ->
-                val summaryParts = remember(entry, isImp) {
-                    val v = entry.values
-                    buildList {
-                        if (v.systolicBp != null && v.diastolicBp != null) {
-                            add("BP ${v.systolicBp}/${v.diastolicBp} mmHg")
-                        } else if (v.systolicBp != null) {
-                            add("Sys ${v.systolicBp}")
-                        } else if (v.diastolicBp != null) {
-                            add("Dia ${v.diastolicBp}")
-                        }
-                        v.spo2Pct?.let { add("SpO2 ${it.formatUs(1)}%") }
-                        v.respirationBpm?.let { add("Resp ${it.formatUs(1)}/min") }
-                        v.hrvMs?.let { add("HRV $it ms") }
-                        v.sleepHours?.let { add("Sleep ${it.formatUs(1)} h") }
-                        v.hydrationLiters?.let { add("Water ${it.formatUs(1)} L") }
-                        v.dailySteps?.let { add("$it steps") }
-                        v.bodyFatPct?.let { add("BF ${it.formatUs(1)}%") }
-                        fun addLen(label: String, cm: Double?) {
-                            cm?.let {
-                                val txt = if (isImp) "${VitalisMath.cmToInches(it).formatUs(1)} in" else "${it.formatUs(1)} cm"
-                                add("$label $txt")
-                            }
-                        }
-                        addLen("Neck", v.neckCm)
-                        addLen("Chest", v.chestCm)
-                        addLen("Chest W", v.chestBreadthCm)
-                        addLen("Shoulders", v.shoulderCm)
-                        addLen("Hips", v.hipsCm)
-                        addLen("Bicep R", v.bicepRightCm)
-                        addLen("Bicep L", v.bicepLeftCm)
-                        addLen("Forearm", v.forearmCm)
-                        v.gripStrengthKg?.let {
-                            add(if (isImp) "Grip ${VitalisMath.kgToLbs(it).formatUs(1)} lb" else "Grip ${it.formatUs(1)} kg")
-                        }
-                        addLen("Thigh", v.thighCm)
-                        addLen("Calf", v.calfCm)
-                    }
-                }
-                Card(
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = cardBorder,
+        TrendsSheet.PARTIAL_SYNC -> {
+            VitalisDetailSheet(
+                title = "Partial Sync Notice",
+                subtitle = "Incomplete daily snapshot detected",
+                onDismiss = { activeSheet = null },
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                VitalisMath.formatDateTimeLabel(entry.recordedAt),
-                                fontFamily = VitalisMono,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            entry.source?.takeIf { it.isNotBlank() }?.let { src ->
-                                Text(
-                                    src,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        if (summaryParts.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    summaryParts.joinToString(" · "),
-                                    fontFamily = VitalisMono,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                val sBp = entry.values.systolicBp
-                                val dBp = entry.values.diastolicBp
-                                if (sBp != null && dBp != null) {
-                                    val cat = VitalisMath.classifyBloodPressure(sBp, dBp)
-                                    val isHigh = cat != "Normal"
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = if (isHigh) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-                                    ) {
-                                        Text(
-                                            cat,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isHigh) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                        )
-                                    }
-                                }
-                            }
+                        Icon(
+                            Icons.Rounded.SyncProblem,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = partialSync.message
+                                ?: "Today's Health Connect snapshot looks incomplete, so resting metrics may not reflect your true baseline.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+                if ("sleep" in partialSync.flags) {
+                    VitalisKeyValueRow(
+                        label = "Sleep logged",
+                        value = "< 2h (partial)",
+                        valueColor = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+                if ("steps" in partialSync.flags) {
+                    VitalisKeyValueRow(
+                        label = "Daily steps",
+                        value = "< 500 (partial)",
+                        valueColor = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+                Text(
+                    text = "When sleep is under 2 hours or steps are under 500, Vitalis flags the latest snapshot as partial—usually caused by syncing early in the morning or before your wearable finishes uploading.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        TrendsSheet.BP -> {
+            if (bpSummary != null) {
+                VitalisDetailSheet(
+                    title = "Blood Pressure Insights",
+                    subtitle = "${bpSummary.totalReadings} reading${if (bpSummary.totalReadings == 1) "" else "s"} · ${bpSummary.category}",
+                    onDismiss = { activeSheet = null },
+                ) {
+                    BpInsightsCard(
+                        summary = bpSummary,
+                        cardBorder = cardBorder,
+                        embedded = true,
+                    )
+                }
+            }
+        }
+
+        TrendsSheet.SLEEP -> {
+            VitalisDetailSheet(
+                title = "Weekly Sleep Report",
+                subtitle = "${weeklySleep.nightsLogged}/7 nights · Target ${weeklySleep.targetHoursPerNight.formatUs(0)}h",
+                onDismiss = { activeSheet = null },
+            ) {
+                WeeklySleepReportCard(
+                    report = weeklySleep,
+                    correlation = sleepCorrelation,
+                    cardBorder = cardBorder,
+                    embedded = true,
+                )
+            }
+        }
+
+        TrendsSheet.REGIONAL_HISTORY -> {
+            VitalisDetailSheet(
+                title = "Regional Vitals Log",
+                subtitle = "${filteredRegionalHistory.size} of ${profile.regionalHistory.size} entries",
+                onDismiss = { activeSheet = null },
+            ) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RegionalHistoryFilter.entries.forEach { f ->
+                        FilterChip(
+                            selected = regionalFilter == f,
+                            onClick = { regionalFilter = f },
+                            label = { Text(f.label) },
+                        )
+                    }
+                }
+                if (filteredRegionalHistory.isEmpty()) {
+                    Text(
+                        text = "No entries match this filter.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                } else {
+                    VitalisGroupedCard {
+                        filteredRegionalHistory.forEachIndexed { idx, entry ->
+                            if (idx > 0) VitalisHairlineDivider()
+                            RegionalHistoryEntryRow(entry = entry, isImp = isImp)
                         }
                     }
                 }
             }
         }
+
+        TrendsSheet.ALL_CHECKINS -> {
+            VitalisDetailSheet(
+                title = "All Check-Ins",
+                subtitle = "${reversedMeasurements.size} total",
+                onDismiss = { activeSheet = null },
+            ) {
+                if (reversedMeasurements.isEmpty()) {
+                    Text(
+                        text = "No check-ins logged yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    VitalisGroupedCard {
+                        reversedMeasurements.forEachIndexed { idx, m ->
+                            if (idx > 0) VitalisHairlineDivider()
+                            CheckInHistoryRow(
+                                entry = m,
+                                isImp = isImp,
+                                onEdit = { editingEntry = m },
+                                onDelete = { pendingDelete = m },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        null -> Unit
     }
 
     pendingDelete?.let { entry ->
@@ -1159,35 +1322,198 @@ fun TrendsScreen(
 }
 
 @Composable
-private fun PartialSyncChipBanner(
-    partialSync: PlanHelper.PartialSyncStatus,
+private fun CheckInHistoryRow(
+    entry: BodyMeasurement,
+    isImp: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
 ) {
-    val label = buildList {
-        if ("sleep" in partialSync.flags) add("sleep < 2h")
-        if ("steps" in partialSync.flags) add("steps < 500")
-    }.joinToString(" · ")
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
-        modifier = Modifier.fillMaxWidth(),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "BMI ${entry.bmi.formatUs(1)}",
+                    fontFamily = VitalisMono,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                ) {
+                    Text(
+                        VitalisMath.classifyBmi(entry.bmi),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            val wt = if (isImp) "${VitalisMath.kgToLbs(entry.weightKg).formatUs(1)} lb" else "${entry.weightKg.formatUs(1)} kg"
+            val extra = buildString {
+                entry.waistCm?.let {
+                    append(if (isImp) " · W ${VitalisMath.cmToInches(it).formatUs(1)} in" else " · W ${it.formatUs(1)} cm")
+                }
+                entry.restingHrBpm?.let { append(" · $it bpm") }
+                entry.bodyFatPct?.let { append(" · ${it.formatUs(1)}% BF") }
+            }
+            Text(
+                "${VitalisMath.formatDateTimeLabel(entry.recordedAt)} · $wt$extra",
+                fontFamily = VitalisMono,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            entry.notes?.takeIf { it.isNotBlank() }?.let { note ->
+                Text(
+                    note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onEdit,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Edit,
+                    contentDescription = "Edit check-in",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Delete,
+                    contentDescription = "Delete check-in",
+                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RegionalHistoryEntryRow(
+    entry: RegionalBiometricsEntry,
+    isImp: Boolean,
+) {
+    val summaryParts = remember(entry, isImp) {
+        val v = entry.values
+        buildList {
+            if (v.systolicBp != null && v.diastolicBp != null) {
+                add("BP ${v.systolicBp}/${v.diastolicBp} mmHg")
+            } else if (v.systolicBp != null) {
+                add("Sys ${v.systolicBp}")
+            } else if (v.diastolicBp != null) {
+                add("Dia ${v.diastolicBp}")
+            }
+            v.spo2Pct?.let { add("SpO2 ${it.formatUs(1)}%") }
+            v.respirationBpm?.let { add("Resp ${it.formatUs(1)}/min") }
+            v.hrvMs?.let { add("HRV $it ms") }
+            v.sleepHours?.let { add("Sleep ${it.formatUs(1)} h") }
+            v.hydrationLiters?.let { add("Water ${it.formatUs(1)} L") }
+            v.dailySteps?.let { add("$it steps") }
+            v.bodyFatPct?.let { add("BF ${it.formatUs(1)}%") }
+            fun addLen(label: String, cm: Double?) {
+                cm?.let {
+                    val txt = if (isImp) "${VitalisMath.cmToInches(it).formatUs(1)} in" else "${it.formatUs(1)} cm"
+                    add("$label $txt")
+                }
+            }
+            addLen("Neck", v.neckCm)
+            addLen("Chest", v.chestCm)
+            addLen("Chest W", v.chestBreadthCm)
+            addLen("Shoulders", v.shoulderCm)
+            addLen("Hips", v.hipsCm)
+            addLen("Bicep R", v.bicepRightCm)
+            addLen("Bicep L", v.bicepLeftCm)
+            addLen("Forearm", v.forearmCm)
+            v.gripStrengthKg?.let {
+                add(if (isImp) "Grip ${VitalisMath.kgToLbs(it).formatUs(1)} lb" else "Grip ${it.formatUs(1)} kg")
+            }
+            addLen("Thigh", v.thighCm)
+            addLen("Calf", v.calfCm)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(
-                Icons.Rounded.SyncProblem,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                modifier = Modifier.size(16.dp),
-            )
             Text(
-                text = "Partial sync${if (label.isNotEmpty()) " ($label)" else ""} — snapshot may not reflect true resting state",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                VitalisMath.formatDateTimeLabel(entry.recordedAt),
+                fontFamily = VitalisMono,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
             )
+            entry.source?.takeIf { it.isNotBlank() }?.let { src ->
+                Text(
+                    src,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (summaryParts.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    summaryParts.joinToString(" · "),
+                    fontFamily = VitalisMono,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                val sBp = entry.values.systolicBp
+                val dBp = entry.values.diastolicBp
+                if (sBp != null && dBp != null) {
+                    val cat = VitalisMath.classifyBloodPressure(sBp, dBp)
+                    val isHigh = cat != "Normal"
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (isHigh) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        Text(
+                            cat,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isHigh) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1199,6 +1525,7 @@ private fun CycleStepRampCard(
     weightTrend: PlanHelper.RollingWeightTrend,
     isImp: Boolean,
     cardBorder: BorderStroke,
+    embedded: Boolean = false,
 ) {
     val wtUnit = if (isImp) "lb" else "kg"
     val fmtWt: (Double) -> String = { kg ->
@@ -1224,17 +1551,12 @@ private fun CycleStepRampCard(
         "${pct.formatSignedUs(2)}%/wk"
     }
 
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = cardBorder,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    val body: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
+                .padding(horizontal = if (embedded) 0.dp else 14.dp, vertical = if (embedded) 0.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1242,7 +1564,7 @@ private fun CycleStepRampCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "90-Day Cycle & Step Ramp",
+                    text = if (embedded) "Progress" else "90-Day Cycle & Step Ramp",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -1272,7 +1594,7 @@ private fun CycleStepRampCard(
                     modifier = Modifier.weight(0.9f),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -1300,7 +1622,7 @@ private fun CycleStepRampCard(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     modifier = Modifier.weight(1.3f),
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1333,11 +1655,35 @@ private fun CycleStepRampCard(
                 progress = { (status.progressPct / 100f).coerceIn(0f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
+                    .height(5.dp)
                     .clip(RoundedCornerShape(50)),
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
+
+            if (embedded) {
+                VitalisKeyValueRow(
+                    label = "Cycle progress",
+                    value = "${status.progressPct}% (${status.daysRemaining}d left)",
+                )
+                VitalisKeyValueRow(
+                    label = "Weekly loss pace target",
+                    value = "${cyclePlan.targetWeeklyLossPctMin.formatUs(2)}–${cyclePlan.targetWeeklyLossPctMax.formatUs(2)}%/wk",
+                )
+            }
+        }
+    }
+
+    if (embedded) {
+        body()
+    } else {
+        Card(
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            body()
         }
     }
 }
@@ -1346,15 +1692,14 @@ private fun CycleStepRampCard(
 private fun BpInsightsCard(
     summary: VitalisMath.BpSummary,
     cardBorder: BorderStroke,
+    embedded: Boolean = false,
 ) {
     val isNormal = summary.category == "Normal"
-    Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = cardBorder,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val body: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier.padding(if (embedded) 0.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1368,7 +1713,10 @@ private fun BpInsightsCard(
                         modifier = Modifier.size(18.dp),
                     )
                     Column {
-                        Text("Blood Pressure Insights", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (embedded) "Average Reading" else "Blood Pressure Insights",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
                         Text(
                             "${summary.totalReadings} reading${if (summary.totalReadings == 1) "" else "s"} · Avg ${summary.avgSystolic}/${summary.avgDiastolic} mmHg",
                             fontFamily = VitalisMono,
@@ -1428,6 +1776,19 @@ private fun BpInsightsCard(
             }
         }
     }
+
+    if (embedded) {
+        body()
+    } else {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            body()
+        }
+    }
 }
 
 @Composable
@@ -1435,6 +1796,7 @@ private fun WeeklySleepReportCard(
     report: VitalisMath.WeeklySleepReport,
     correlation: VitalisMath.SleepVitalsCorrelation?,
     cardBorder: BorderStroke,
+    embedded: Boolean = false,
 ) {
     val isDebt = report.deficitHours > 0.0
     val debtLabel = when {
@@ -1455,16 +1817,11 @@ private fun WeeklySleepReportCard(
     }
     val maxBarHours = maxOf(10.0, report.bestNightHours ?: 8.0)
 
-    Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = cardBorder,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    val body: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(if (embedded) 0.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -1480,7 +1837,10 @@ private fun WeeklySleepReportCard(
                         modifier = Modifier.size(20.dp),
                     )
                     Column {
-                        Text("Weekly Sleep Report", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (embedded) "7-Day Breakdown" else "Weekly Sleep Report",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
                         Text(
                             "${report.nightsLogged} / 7 nights · Target ${report.targetHoursPerNight.formatUs(0)}h",
                             style = MaterialTheme.typography.labelSmall,
@@ -1500,7 +1860,7 @@ private fun WeeklySleepReportCard(
                 }
             }
 
-            // 7-day bar chart with dashed 8h target line
+            // 7-day bar chart
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1594,6 +1954,19 @@ private fun WeeklySleepReportCard(
                     )
                 }
             }
+        }
+    }
+
+    if (embedded) {
+        body()
+    } else {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            body()
         }
     }
 }
