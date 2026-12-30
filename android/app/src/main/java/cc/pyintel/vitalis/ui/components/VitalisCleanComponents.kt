@@ -103,7 +103,7 @@ fun VitalisDetailSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) },
     ) {
         Column(
@@ -141,11 +141,11 @@ fun VitalisGroupedCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
         ),
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -169,7 +169,7 @@ fun VitalisSummaryRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -226,11 +226,11 @@ fun VitalisSummaryRow(
                 )
                 if (!badge.isNullOrBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(5.dp),
                         color = if (badgeIsWarning) {
-                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f)
                         } else {
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
                         },
                     ) {
                         Text(
@@ -242,7 +242,7 @@ fun VitalisSummaryRow(
                             } else {
                                 MaterialTheme.colorScheme.onSecondaryContainer
                             },
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
                         )
                     }
                 }
@@ -290,7 +290,7 @@ fun VitalisKeyValueRow(
 fun VitalisHairlineDivider(modifier: Modifier = Modifier) {
     HorizontalDivider(
         modifier = modifier,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
         thickness = 0.75.dp,
     )
 }

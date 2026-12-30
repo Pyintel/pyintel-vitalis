@@ -112,7 +112,17 @@ import cc.pyintel.vitalis.hardware.HealthConnectManager
 import cc.pyintel.vitalis.hardware.HealthConnectStatus
 import cc.pyintel.vitalis.ui.VitalisViewModel
 import cc.pyintel.vitalis.ui.components.AnatomicalBodyStage
+import cc.pyintel.vitalis.ui.components.CompactSparkline
+import cc.pyintel.vitalis.ui.components.EdgeSparkline
+import cc.pyintel.vitalis.ui.components.HeroValue
+import cc.pyintel.vitalis.ui.components.RangePills
+import cc.pyintel.vitalis.ui.components.VitalisBrand
+import cc.pyintel.vitalis.ui.components.VitalisGradientHero
+import cc.pyintel.vitalis.ui.components.VitalisSticker
+import cc.pyintel.vitalis.ui.components.QuickHydrationSheet
+import cc.pyintel.vitalis.ui.components.RangeComparisonBar
 import cc.pyintel.vitalis.ui.components.VitalisDetailSheet
+import cc.pyintel.vitalis.ui.components.VitalisVizColors
 import cc.pyintel.vitalis.ui.components.VitalisGroupedCard
 import cc.pyintel.vitalis.ui.components.VitalisInfoLink
 import cc.pyintel.vitalis.ui.components.VitalisKeyValueRow
@@ -184,6 +194,7 @@ fun BodyScreen(
 
     var selectedZone by rememberSaveable { mutableStateOf<BodyZone?>(null) }
     var activeInfoTopic by remember { mutableStateOf<VitalInfoTopic?>(null) }
+    var showHydrationSheet by remember { mutableStateOf(false) }
 
     val hcPermissionLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract(),
@@ -218,6 +229,92 @@ fun BodyScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // Hero: one confident number + edge-to-edge scrubbable chart + range pills
+        var weightRange by rememberSaveable { mutableStateOf("1M") }
+        var heroScrub by remember { mutableStateOf<Int?>(null) }
+        val heroPoints = remember(profile.measurements, weightRange, isImp) {
+            val cutoff = when (weightRange) {
+                "1W" -> 7L
+                "1M" -> 30L
+                "3M" -> 90L
+                "1Y" -> 365L
+                else -> null
+            }?.let { System.currentTimeMillis() - it * 86_400_000L } ?: Long.MIN_VALUE
+            profile.measurements.mapNotNull { m ->
+                val ms = VitalisMath.parseEpochMillisOrNull(m.recordedAt) ?: return@mapNotNull null
+                if (ms < cutoff) {
+                    null
+                } else {
+                    Triple(ms, m.recordedAt, if (isImp) VitalisMath.kgToLbs(m.weightKg) else m.weightKg)
+                }
+            }.sortedBy { it.first }
+        }
+        val heroShown = heroScrub?.let { heroPoints.getOrNull(it) } ?: heroPoints.lastOrNull()
+        val heroFirst = heroPoints.firstOrNull()
+        val heroUnit = if (isImp) "lb" else "kg"
+        val heroDelta = if (heroShown != null && heroFirst != null && heroPoints.size >= 2) {
+            heroShown.third - heroFirst.third
+        } else {
+            null
+        }
+        val heroDeltaLine = when {
+            heroScrub != null && heroShown != null -> {
+                val d = java.time.Instant.ofEpochMilli(heroShown.first)
+                    .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                d.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy"))
+            }
+            heroDelta != null -> {
+                val arrow = if (heroDelta >= 0) "↑" else "↓"
+                "$arrow ${kotlin.math.abs(heroDelta).formatUs(1)} $heroUnit · $weightRange"
+            }
+            else -> "Log a check-in to see your trend"
+        }
+
+        VitalisGradientHero(modifier = Modifier.clip(RoundedCornerShape(28.dp))) {
+            Column(
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                HeroValue(
+                    label = "Weight",
+                    value = heroShown?.third?.formatUs(1) ?: "--",
+                    unit = heroUnit,
+                    deltaLine = heroDeltaLine,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    latest?.restingHrBpm?.let {
+                        VitalisSticker("HR $it", rotation = -4f)
+                    }
+                    latest?.let {
+                        VitalisSticker(
+                            "BMI ${it.bmi.formatUs(1)}",
+                            background = VitalisBrand.Ink,
+                            contentColor = Color.White,
+                            rotation = 3f,
+                        )
+                    }
+                    latest?.bodyFatPct?.let {
+                        VitalisSticker(
+                            "BF ${it.formatUs(1)}%",
+                            background = VitalisBrand.LimeGreen,
+                            rotation = -2f,
+                        )
+                    }
+                }
+                EdgeSparkline(
+                    values = heroPoints.map { it.third },
+                    height = 140.dp,
+                    bleed = 18.dp,
+                    onScrub = { heroScrub = it },
+                )
+                RangePills(
+                    options = listOf("1W", "1M", "3M", "1Y", "ALL"),
+                    selected = weightRange,
+                    onSelect = { weightRange = it },
+                )
+            }
+        }
+
         // Free-standing 3D Porcelain-Sage Anatomical Sculpture directly on the open canvas (NO card box)
         AnatomicalBodyStage(
             latest = latest,
@@ -231,7 +328,7 @@ fun BodyScreen(
         // Flagged Labs Watchlist Banner (compact 1-line jump to Tools → Labs)
         if (flaggedLabMarkers.isNotEmpty()) {
             Surface(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.28f),
                 border = BorderStroke(
                     1.dp,
@@ -239,7 +336,7 @@ fun BodyScreen(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onOpenLabs),
             ) {
                 Row(
@@ -288,12 +385,12 @@ fun BodyScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onOpenLog),
             ) {
                 Row(
@@ -312,12 +409,12 @@ fun BodyScreen(
                 }
             }
             Surface(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onOpenLog),
             ) {
                 Row(
@@ -336,12 +433,12 @@ fun BodyScreen(
                 }
             }
             Surface(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(50))
-                    .clickable { viewModel.quickAddWater(if (isImp) 0.2366 else 0.25) },
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { showHydrationSheet = true },
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -351,12 +448,12 @@ fun BodyScreen(
                     Icon(
                         Icons.Rounded.WaterDrop,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = VitalisVizColors.hydration(),
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        if (isImp) "+8 oz" else "+250 ml",
+                        "Water",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -498,7 +595,7 @@ fun BodyScreen(
                 }
                 FilledTonalButton(
                     enabled = hcStatus == HealthConnectStatus.AVAILABLE,
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier.height(34.dp),
                     onClick = {
@@ -528,6 +625,16 @@ fun BodyScreen(
         Spacer(modifier = Modifier.height(6.dp))
     }
 
+    if (showHydrationSheet) {
+        QuickHydrationSheet(
+            currentLiters = reg.hydrationLiters ?: 0.0,
+            goalLiters = 3.0,
+            isImperial = isImp,
+            onAddLiters = { amountL -> viewModel.quickAddWater(amountL) },
+            onDismiss = { showHydrationSheet = false },
+        )
+    }
+
     activeInfoTopic?.let { topic ->
         VitalisDetailSheet(
             title = topic.title,
@@ -553,7 +660,7 @@ fun BodyScreen(
                         activeInfoTopic = null
                         onOpenLog()
                     },
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(
@@ -917,7 +1024,7 @@ private fun FullBodyBentoGrid(
                 )
                 FilledTonalButton(
                     onClick = onOpenLog,
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier.height(30.dp),
                 ) {
@@ -1353,9 +1460,9 @@ private fun BentoCard(
         label = "bentoCardScale",
     )
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = if (isDark) 0.dp else 2.dp,
+        shadowElevation = 0.dp,
         border = BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.22f else 0.14f),
@@ -1367,7 +1474,7 @@ private fun BentoCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(14.dp))
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -1429,7 +1536,7 @@ private fun BentoHeader(
             },
             maxLines = 1,
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
+                .clip(RoundedCornerShape(10.dp))
                 .background(
                     if (pillPositive) MaterialTheme.colorScheme.secondaryContainer
                     else MaterialTheme.colorScheme.surfaceVariant,
@@ -1598,7 +1705,7 @@ private fun LinearMetricBar(progress: Float) {
         modifier = Modifier
             .fillMaxWidth()
             .height(7.dp)
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
         if (animatedProgress > 0.01f) {
@@ -1606,7 +1713,7 @@ private fun LinearMetricBar(progress: Float) {
                 modifier = Modifier
                     .fillMaxWidth(animatedProgress.coerceIn(0.05f, 1f))
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.primary),
             )
         }
@@ -1766,7 +1873,7 @@ private fun ActionPillButton(
     Button(
         onClick = onClick,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(10.dp),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
@@ -1801,7 +1908,7 @@ private fun TonalActionPillButton(
     FilledTonalButton(
         onClick = onClick,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(10.dp),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
         modifier = modifier
             .fillMaxWidth()

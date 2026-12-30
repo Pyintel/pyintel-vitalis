@@ -190,7 +190,7 @@ fun GymScreen(
                         if (activeTab == GymTab.PLAN && trainingPlan != null) {
                             OutlinedButton(
                                 onClick = { showImportDialog = true },
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 modifier = Modifier.height(34.dp),
                             ) {
@@ -228,7 +228,7 @@ fun GymScreen(
                 if (trainingPlan == null) {
                     item {
                         Card(
-                            shape = RoundedCornerShape(24.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.fillMaxWidth(),
@@ -245,7 +245,7 @@ fun GymScreen(
                                 )
                                 Button(
                                     onClick = { showImportDialog = true },
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -287,7 +287,7 @@ fun GymScreen(
                                     val selected = !isBackup && activeDay?.id == day.id
                                     val isToday = day.day.equals(todayShort, ignoreCase = true)
                                     Surface(
-                                        shape = RoundedCornerShape(50),
+                                        shape = RoundedCornerShape(10.dp),
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
@@ -299,7 +299,7 @@ fun GymScreen(
                                             null
                                         },
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
+                                            .clip(RoundedCornerShape(10.dp))
                                             .clickable { selectedDayKey = day.id },
                                     ) {
                                         Text(
@@ -317,14 +317,14 @@ fun GymScreen(
                                 }
                                 if (trainingPlan.bodyweightBackup.isNotEmpty()) {
                                     Surface(
-                                        shape = RoundedCornerShape(50),
+                                        shape = RoundedCornerShape(10.dp),
                                         color = if (isBackup) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                                         },
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
+                                            .clip(RoundedCornerShape(10.dp))
                                             .clickable { selectedDayKey = "backup" },
                                     ) {
                                         Text(
@@ -347,7 +347,7 @@ fun GymScreen(
                     // Active Day summary + one-tap Start Workout
                     item {
                         Card(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.fillMaxWidth(),
@@ -402,7 +402,7 @@ fun GymScreen(
                                                 viewModel.startWorkoutFromTemplate(activeDay)
                                             }
                                         },
-                                        shape = RoundedCornerShape(50),
+                                        shape = RoundedCornerShape(10.dp),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                     ) {
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -418,7 +418,7 @@ fun GymScreen(
                     if (activeExercises.isEmpty()) {
                         item {
                             Card(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = cardBorder,
                                 modifier = Modifier.fillMaxWidth(),
@@ -467,7 +467,7 @@ fun GymScreen(
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         Card(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.weight(1f),
@@ -487,7 +487,7 @@ fun GymScreen(
                             }
                         }
                         Card(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.weight(1f),
@@ -506,7 +506,7 @@ fun GymScreen(
 
                 item {
                     Card(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = cardBorder,
                         modifier = Modifier.fillMaxWidth(),
@@ -589,7 +589,7 @@ fun GymScreen(
                             }
 
                             Button(
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = exercise.isNotBlank(),
                                 onClick = {
@@ -649,7 +649,7 @@ fun GymScreen(
                 if (filteredWorkouts.isEmpty()) {
                     item {
                         Card(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.fillMaxWidth(),
@@ -664,7 +664,7 @@ fun GymScreen(
                 } else {
                     items(items = filteredWorkouts, key = { it.id }) { entry ->
                         Card(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.fillMaxWidth(),
@@ -880,10 +880,10 @@ fun GymScreen(
                     ) {
                         ex.substitutes.forEach { sub ->
                             Surface(
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable { prefillAndSwitchToLog(sub) },
                             ) {
                                 Text(
@@ -901,7 +901,7 @@ fun GymScreen(
             Spacer(Modifier.height(2.dp))
             Button(
                 onClick = { prefillAndSwitchToLog(ex.name) },
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Log This Exercise", fontWeight = FontWeight.Bold)
@@ -977,7 +977,7 @@ private fun GymSegmentedTabs(
     onSelect: (GymTab) -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -991,12 +991,12 @@ private fun GymSegmentedTabs(
                 val selected = activeTab == tab
                 val label = if (tab == GymTab.HISTORY && historyCount > 0) "${tab.label} ($historyCount)" else tab.label
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
                     shadowElevation = if (selected) 1.dp else 0.dp,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { onSelect(tab) },
                 ) {
                     Box(
@@ -1119,7 +1119,7 @@ private fun ExercisePlanRow(
         ) {
             if (progressionLabel != null) {
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     color = Color(0xFF16A34A).copy(alpha = 0.14f),
                 ) {
                     Text(
@@ -1202,7 +1202,7 @@ private fun TrainingPlanImportDialog(
                             )
                             copyToClipboard(context, "Vitalis Training Prompt", prompt)
                         },
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -1211,7 +1211,7 @@ private fun TrainingPlanImportDialog(
                     }
                     OutlinedButton(
                         onClick = { filePicker.launch(arrayOf("application/json", "text/*")) },
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(15.dp))

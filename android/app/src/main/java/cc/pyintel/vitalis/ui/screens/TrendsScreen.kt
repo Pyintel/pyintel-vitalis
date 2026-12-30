@@ -83,11 +83,16 @@ import cc.pyintel.vitalis.domain.RegionalBiometricsEntry
 import cc.pyintel.vitalis.domain.UnitSystem
 import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.ui.VitalisViewModel
+import cc.pyintel.vitalis.ui.components.GradientProgressBar
 import cc.pyintel.vitalis.ui.components.IsoDatePickerField
+import cc.pyintel.vitalis.ui.components.RangeComparisonBar
+import cc.pyintel.vitalis.ui.components.SleepRhythmBars
 import cc.pyintel.vitalis.ui.components.VitalisDetailSheet
 import cc.pyintel.vitalis.ui.components.VitalisGroupedCard
 import cc.pyintel.vitalis.ui.components.VitalisHairlineDivider
 import cc.pyintel.vitalis.ui.components.VitalisInfoLink
+import cc.pyintel.vitalis.ui.components.VitalisVizColors
+import cc.pyintel.vitalis.ui.components.WeekCalendarStrip
 import cc.pyintel.vitalis.ui.components.VitalisKeyValueRow
 import cc.pyintel.vitalis.ui.components.VitalisSummaryRow
 import cc.pyintel.vitalis.ui.components.formatSignedUs
@@ -380,6 +385,193 @@ fun TrendsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // 0. 7-Day Rolling Strip + Reference-Style Bento Overview
+        item {
+            val today = remember { LocalDate.now() }
+            val loggedDates = remember(profile.measurements, profile.regionalHistory) {
+                buildSet {
+                    profile.measurements.forEach { m ->
+                        runCatching { LocalDate.parse(m.recordedAt.take(10)) }.getOrNull()?.let(::add)
+                    }
+                    profile.regionalHistory.forEach { r ->
+                        runCatching { LocalDate.parse(r.recordedAt.take(10)) }.getOrNull()?.let(::add)
+                    }
+                }
+            }
+            var selectedDay by remember { mutableStateOf(today) }
+            val selectedDayIso = selectedDay.toString()
+            val isTodaySelected = selectedDay == today
+            val dayLabel = if (isTodaySelected) {
+                "Today"
+            } else {
+                "${selectedDay.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.US)} ${selectedDay.dayOfMonth}"
+            }
+
+            val dayRegional = remember(profile.regionalHistory, selectedDayIso) {
+                profile.regionalHistory.filter { it.recordedAt.startsWith(selectedDayIso) }
+            }
+            val dayMeasurements = remember(profile.measurements, selectedDayIso) {
+                profile.measurements.filter { it.recordedAt.startsWith(selectedDayIso) }
+            }
+
+            val stepGoal = cycleStatus?.stepTargetMin?.toDouble() ?: 10000.0
+            val currentSteps = dayRegional.lastOrNull { it.values.dailySteps != null }?.values?.dailySteps?.toDouble()
+                ?: if (isTodaySelected) profile.regional.dailySteps?.toDouble() else null
+            val displaySteps = currentSteps ?: 0.0
+
+            val recentSleepHours = remember(profile.regionalHistory, selectedDayIso) {
+                profile.regionalHistory
+                    .filter { it.recordedAt.take(10) <= selectedDayIso }
+                    .sortedBy { it.recordedAt }
+                    .mapNotNull { it.values.sleepHours }
+                    .takeLast(8)
+            }
+            val selectedDaySleep = dayRegional.lastOrNull { it.values.sleepHours != null }?.values?.sleepHours
+                ?: if (isTodaySelected) profile.regional.sleepHours else null
+
+            val selectedDayHr = dayMeasurements.lastOrNull { it.restingHrBpm != null }?.restingHrBpm?.toDouble()
+                ?: if (isTodaySelected) profile.measurements.lastOrNull()?.restingHrBpm?.toDouble() else null
+
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                WeekCalendarStrip(
+                    selectedDate = selectedDay,
+                    onSelectDate = { selectedDay = it },
+                    loggedDates = loggedDates,
+                )
+
+                // Full-width Daily Steps / Goal bar
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { metric = TrendMetric.STEPS },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column {
+                                Text(
+                                    "Daily Steps · $dayLabel",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    if (currentSteps != null) "${currentSteps.toInt()} / ${stepGoal.toInt()}" else "No log · Goal ${stepGoal.toInt()}",
+                                    fontFamily = VitalisMono,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                "${((displaySteps / stepGoal.coerceAtLeast(1.0)) * 100).toInt().coerceIn(0, 999)}%",
+                                fontFamily = VitalisMono,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        GradientProgressBar(
+                            progress = (displaySteps / stepGoal.coerceAtLeast(1.0)).toFloat(),
+                            height = 10.dp,
+                            startColor = VitalisVizColors.calories(),
+                            endColor = MaterialTheme.colorScheme.primary,
+                            thumbIcon = Icons.Rounded.DirectionsWalk,
+                        )
+                    }
+                }
+
+                // 2-Column Bento: Sleep Rhythm + Heart Rate Range
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { metric = TrendMetric.SLEEP },
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "Sleep",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                selectedDaySleep?.let {
+                                    val h = it.toInt()
+                                    val m = ((it - h) * 60).toInt()
+                                    "${h}h ${m}m"
+                                } ?: "--",
+                                fontFamily = VitalisMono,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            SleepRhythmBars(
+                                hours = recentSleepHours,
+                                barColor = VitalisVizColors.sleep(),
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { metric = TrendMetric.HR },
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "Heart Rate",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                selectedDayHr?.let { "${it.toInt()} bpm" } ?: "--",
+                                fontFamily = VitalisMono,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            RangeComparisonBar(
+                                current = selectedDayHr ?: 0.0,
+                                minVal = 40.0,
+                                maxVal = 120.0,
+                                accentColor = VitalisVizColors.heart(),
+                                labelLeft = selectedDayHr?.let { "${it.toInt()}" } ?: "--",
+                                labelRight = "40–120",
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. Compact Header + Metric Pill Strip + Frameless Hero Metric Block
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -394,11 +586,11 @@ fun TrendsScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = cardBorder,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = ::shareDoctorSummary),
                     ) {
                         Row(
@@ -432,11 +624,11 @@ fun TrendsScreen(
                     TrendMetric.entries.forEach { m ->
                         val active = metric == m
                         Surface(
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
                             border = if (active) null else cardBorder,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { metric = m },
                         ) {
                             Text(
@@ -499,7 +691,7 @@ fun TrendsScreen(
                         if (slope != null) {
                             Surface(
                                 modifier = Modifier.align(Alignment.CenterVertically),
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 color = deltaColor.copy(alpha = 0.14f),
                             ) {
                                 Row(
@@ -657,7 +849,7 @@ fun TrendsScreen(
                                             modifier = Modifier
                                                 .width(12.dp)
                                                 .height(2.5.dp)
-                                                .clip(RoundedCornerShape(50))
+                                                .clip(RoundedCornerShape(10.dp))
                                                 .background(lineColor),
                                         )
                                         Text(
@@ -671,7 +863,7 @@ fun TrendsScreen(
 
                             if (activePoint != null) {
                                 Surface(
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = MaterialTheme.colorScheme.onSurface,
                                 ) {
                                     Text(
@@ -881,10 +1073,10 @@ fun TrendsScreen(
                         TrendTimeframe.entries.forEach { tf ->
                             val active = timeframe == tf
                             Surface(
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable { timeframe = tf },
                             ) {
                                 Text(
@@ -1030,11 +1222,11 @@ fun TrendsScreen(
                     listOf(0 to "Off", 7 to "7d", 28 to "28d").forEach { (win, label) ->
                         val active = smoothWindow == win
                         Surface(
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { smoothWindow = win },
                         ) {
                             Box(
@@ -1341,7 +1533,7 @@ private fun CheckInHistoryRow(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
                 ) {
                     Text(
@@ -1494,7 +1686,7 @@ private fun RegionalHistoryEntryRow(
                     val cat = VitalisMath.classifyBloodPressure(sBp, dBp)
                     val isHigh = cat != "Normal"
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         color = if (isHigh) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
                     ) {
                         Text(
@@ -1562,7 +1754,7 @@ private fun CycleStepRampCard(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Text(
@@ -1649,7 +1841,7 @@ private fun CycleStepRampCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(5.dp)
-                    .clip(RoundedCornerShape(50)),
+                    .clip(RoundedCornerShape(10.dp)),
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
@@ -1671,7 +1863,7 @@ private fun CycleStepRampCard(
         body()
     } else {
         Card(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder,
             modifier = Modifier.fillMaxWidth(),
@@ -1719,7 +1911,7 @@ private fun BpInsightsCard(
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     color = if (isNormal) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
                 ) {
                     Text(
@@ -1774,7 +1966,7 @@ private fun BpInsightsCard(
         body()
     } else {
         Card(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder,
             modifier = Modifier.fillMaxWidth(),
@@ -1841,7 +2033,7 @@ private fun WeeklySleepReportCard(
                         )
                     }
                 }
-                Surface(shape = RoundedCornerShape(50), color = badgeBg) {
+                Surface(shape = RoundedCornerShape(10.dp), color = badgeBg) {
                     Text(
                         text = debtLabel,
                         fontFamily = VitalisMono,
@@ -1954,7 +2146,7 @@ private fun WeeklySleepReportCard(
         body()
     } else {
         Card(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder,
             modifier = Modifier.fillMaxWidth(),

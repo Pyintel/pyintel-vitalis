@@ -75,10 +75,14 @@ import cc.pyintel.vitalis.domain.NutritionConfig
 import cc.pyintel.vitalis.domain.PlanHelper
 import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.ui.VitalisViewModel
+import cc.pyintel.vitalis.ui.components.CalorieArcGauge
+import cc.pyintel.vitalis.ui.components.MacroProgressTile
 import cc.pyintel.vitalis.ui.components.VitalisDetailSheet
 import cc.pyintel.vitalis.ui.components.VitalisHairlineDivider
 import cc.pyintel.vitalis.ui.components.VitalisInfoLink
 import cc.pyintel.vitalis.ui.components.VitalisKeyValueRow
+import cc.pyintel.vitalis.ui.components.VitalisVizColors
+import cc.pyintel.vitalis.ui.components.WeekCalendarStrip
 import cc.pyintel.vitalis.ui.components.formatUs
 import cc.pyintel.vitalis.ui.components.parseDecimalUs
 import cc.pyintel.vitalis.ui.theme.VitalisMono
@@ -104,7 +108,8 @@ fun NutritionScreen(
     val targets = config?.targets
     val templates = nutrition?.templates.orEmpty()
     val meals = config?.meals?.takeIf { it.isNotEmpty() } ?: DEFAULT_MEALS
-    val today = remember { LocalDate.now().toString() }
+    var selectedDayIso by remember { mutableStateOf(LocalDate.now().toString()) }
+    val today = selectedDayIso
     val todayEntries = remember(nutrition?.entries, today) {
         nutrition?.entries.orEmpty().filter { it.date == today }
     }
@@ -176,7 +181,7 @@ fun NutritionScreen(
                         if (activeTab == NutritionTab.TEMPLATES && templates.isNotEmpty()) {
                             OutlinedButton(
                                 onClick = { showImportDialog = true },
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 modifier = Modifier.height(34.dp),
                             ) {
@@ -198,6 +203,23 @@ fun NutritionScreen(
 
         when (activeTab) {
             NutritionTab.TODAY -> {
+                // 7-day rolling calendar strip
+                item {
+                    val selectedLocalDate = remember(today) {
+                        runCatching { LocalDate.parse(today) }.getOrDefault(LocalDate.now())
+                    }
+                    val loggedDates = remember(nutrition?.entries) {
+                        nutrition?.entries.orEmpty()
+                            .mapNotNull { runCatching { LocalDate.parse(it.date.take(10)) }.getOrNull() }
+                            .toSet()
+                    }
+                    WeekCalendarStrip(
+                        selectedDate = selectedLocalDate,
+                        onSelectDate = { selectedDayIso = it.toString() },
+                        loggedDates = loggedDates,
+                    )
+                }
+
                 // Compact Iron/Dairy timing warning strip (ONLY shown when triggered)
                 if (ironWarnings.isNotEmpty()) {
                     item {
@@ -209,30 +231,70 @@ fun NutritionScreen(
                     }
                 }
 
-                // Macros + Sodium bar
+                // Visual Hero: Calorie Arc + 3-Column Macro Row
                 item {
                     Card(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = cardBorder,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("Today ($today)", style = MaterialTheme.typography.titleMedium)
+                                Text("Today", style = MaterialTheme.typography.titleMedium)
                                 VitalisInfoLink(
-                                    text = "Targets & notes",
+                                    text = "Targets",
                                     onClick = { showTargetsSheet = true },
                                 )
                             }
-                            MacroBar("Calories", totalCal, targets?.calories, "kcal")
-                            MacroBar("Protein", totalPro, targets?.proteinG, "g")
-                            MacroBar("Carbs", totalCarb, targets?.carbsG, "g")
-                            MacroBar("Fat", totalFat, targets?.fatG, "g")
+
+                            CalorieArcGauge(
+                                consumed = totalCal,
+                                target = targets?.calories ?: 2000.0,
+                                size = 188.dp,
+                                strokeWidth = 18.dp,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                MacroProgressTile(
+                                    label = "Protein",
+                                    loggedGrams = totalPro,
+                                    targetGrams = targets?.proteinG ?: 150.0,
+                                    accentColor = VitalisVizColors.protein(),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MacroProgressTile(
+                                    label = "Carbs",
+                                    loggedGrams = totalCarb,
+                                    targetGrams = targets?.carbsG ?: 200.0,
+                                    accentColor = VitalisVizColors.carbs(),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MacroProgressTile(
+                                    label = "Fat",
+                                    loggedGrams = totalFat,
+                                    targetGrams = targets?.fatG ?: 65.0,
+                                    accentColor = VitalisVizColors.fat(),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+
+                            VitalisHairlineDivider()
+
                             MacroBar(
                                 label = "Sodium",
                                 value = sodiumSummary.totalMg,
@@ -257,7 +319,7 @@ fun NutritionScreen(
                     ) {
                         Button(
                             onClick = { showAddFoodSheet = true },
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -284,7 +346,7 @@ fun NutritionScreen(
                 if (todayEntries.isEmpty()) {
                     item {
                         Card(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.fillMaxWidth(),
@@ -300,7 +362,7 @@ fun NutritionScreen(
                 } else {
                     items(items = todayEntries.reversed(), key = { it.id }) { entry ->
                         Card(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.fillMaxWidth(),
@@ -337,7 +399,7 @@ fun NutritionScreen(
                 if (templates.isEmpty()) {
                     item {
                         Card(
-                            shape = RoundedCornerShape(24.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.fillMaxWidth(),
@@ -354,7 +416,7 @@ fun NutritionScreen(
                                 )
                                 Button(
                                     onClick = { showImportDialog = true },
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -387,7 +449,7 @@ fun NutritionScreen(
             NutritionTab.SETUP -> {
                 item {
                     Card(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = cardBorder,
                         modifier = Modifier.fillMaxWidth(),
@@ -434,7 +496,7 @@ fun NutritionScreen(
                                     activeTab = NutritionTab.TEMPLATES
                                     showImportDialog = true
                                 },
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -558,10 +620,10 @@ fun NutritionScreen(
                 meals.forEach { slot ->
                     val selected = meal == slot
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { meal = slot },
                     ) {
                         Text(
@@ -666,7 +728,7 @@ fun NutritionScreen(
                     showAddFoodSheet = false
                 },
                 enabled = name.isNotBlank() && (calories.parseDecimalUs() ?: -1.0) >= 0.0,
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null)
@@ -696,7 +758,7 @@ private fun NutritionSegmentedTabs(
     onSelect: (NutritionTab) -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -710,12 +772,12 @@ private fun NutritionSegmentedTabs(
                 val selected = activeTab == tab
                 val label = if (tab == NutritionTab.TEMPLATES && templateCount > 0) "${tab.label} ($templateCount)" else tab.label
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
                     shadowElevation = if (selected) 1.dp else 0.dp,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { onSelect(tab) },
                 ) {
                     Box(
@@ -826,7 +888,7 @@ private fun MealTemplateCard(
 ) {
     val hasDetails = template.items.isNotEmpty() || !template.notes.isNullOrBlank()
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = cardBorder,
         modifier = Modifier
@@ -861,7 +923,7 @@ private fun MealTemplateCard(
                 }
                 Button(
                     onClick = onLog,
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     modifier = Modifier.height(36.dp),
                 ) {
@@ -929,7 +991,7 @@ private fun MealTemplateCard(
 @Composable
 private fun TagPill(label: String, textColor: Color, bgColor: Color) {
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(10.dp),
         color = bgColor,
     ) {
         Text(
@@ -1020,7 +1082,7 @@ private fun MealTemplatesImportDialog(
                             )
                             copyNutritionText(context, "Vitalis Meal Prompt", prompt)
                         },
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -1029,7 +1091,7 @@ private fun MealTemplatesImportDialog(
                     }
                     OutlinedButton(
                         onClick = { filePicker.launch(arrayOf("application/json", "text/*")) },
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -1165,14 +1227,14 @@ private fun MacroBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(7.dp)
-                    .clip(RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(frac)
                         .height(7.dp)
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(barColor),
                 )
             }

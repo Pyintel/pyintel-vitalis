@@ -225,7 +225,7 @@ fun ScanScreen(
 
         if (profile.biometricLockEnabled && !vaultUnlocked && activeTab != ScanTab.GOALS) {
             Card(
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -248,7 +248,7 @@ fun ScanScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Button(
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         onClick = {
                             BiometricVaultManager.promptUnlock(
                                 activity = activity,
@@ -463,12 +463,12 @@ private fun CaptureSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(3f / 4f)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(Color.Black)
                 .border(
                     width = 3.dp,
                     color = if (livePose.ready && isLevel) Color(0xFF4CAF50) else Color.Transparent,
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(14.dp),
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -519,7 +519,7 @@ private fun CaptureSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(12.dp)
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(if (isLevel) Color(0xCC1F7A34) else Color(0xCC9E2A56))
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                 )
@@ -530,7 +530,7 @@ private fun CaptureSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color.Black.copy(alpha = 0.5f)),
                 ) {
                     Icon(Icons.Rounded.Cameraswitch, contentDescription = "Switch camera", tint = Color.White)
@@ -573,7 +573,7 @@ private fun CaptureSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
                     Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
                     Text("Camera permission needed for live A-pose scanning", color = Color.White)
                     Button(
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         onClick = { camPermLauncher.launch(Manifest.permission.CAMERA) },
                     ) {
                         Text("Grant Camera Access")
@@ -608,7 +608,7 @@ private fun CaptureSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
 
         // Background Remover compact bar
         Card(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -648,7 +648,7 @@ private fun CaptureSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(MaterialTheme.colorScheme.secondaryContainer)
                                     .padding(horizontal = 8.dp, vertical = 2.dp),
                             ) {
@@ -682,7 +682,7 @@ private fun CaptureSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
                         )
                     } else if (!activeModelDownloading) {
                         FilledTonalButton(
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             onClick = {
                                 if (activeEngine == ScanBgModel.PLAY_SERVICES) {
@@ -709,14 +709,14 @@ private fun CaptureSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(5.dp)
-                                .clip(RoundedCornerShape(50)),
+                                .clip(RoundedCornerShape(10.dp)),
                         )
                     } else {
                         LinearProgressIndicator(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(5.dp)
-                                .clip(RoundedCornerShape(50)),
+                                .clip(RoundedCornerShape(10.dp)),
                         )
                     }
                 }
@@ -750,7 +750,7 @@ private fun CaptureSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             Button(
                 enabled = hasCamPermission && !bgStates.processingCutout,
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f),
                 onClick = {
                     if (countdown != null) countdown = null
@@ -763,7 +763,7 @@ private fun CaptureSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
             }
             FilledTonalButton(
                 enabled = !bgStates.processingCutout,
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f),
                 onClick = {
                     pickerLauncher.launch(
@@ -834,7 +834,7 @@ private fun HudBadge(label: String, ok: Boolean) {
         fontFamily = VitalisMono,
         color = Color.White,
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(10.dp))
             .background(if (ok) Color(0xCC2E7D32) else Color.White.copy(alpha = 0.2f))
             .padding(horizontal = 8.dp, vertical = 2.dp),
     )
@@ -923,7 +923,7 @@ private fun ScanGalleryRow(
                     if (scan.cutoutRemoved) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
                                 .padding(horizontal = 7.dp, vertical = 2.dp),
                         ) {
@@ -940,7 +940,7 @@ private fun ScanGalleryRow(
                 if (missingLocally) {
                     if (scan.cloudEncrypted && !e2eeUnlocked) {
                         FilledTonalButton(
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                             onClick = onRequestUnlockE2ee,
                         ) {
@@ -949,7 +949,7 @@ private fun ScanGalleryRow(
                         }
                     } else {
                         FilledTonalButton(
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                             onClick = { viewModel.syncScanImageFromCloud(scan) },
                         ) {
@@ -995,7 +995,7 @@ private fun CloudStorageBadge(scan: BodyScanRecord) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(10.dp))
             .background(bg)
             .padding(horizontal = 7.dp, vertical = 2.dp),
     ) {
@@ -1041,7 +1041,7 @@ private fun E2eePassphraseDialog(
         confirmButton = {
             Button(
                 enabled = passphrase.isNotBlank(),
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 onClick = { onUnlock(passphrase) },
             ) {
                 Text("Unlock")
@@ -1132,7 +1132,7 @@ private fun CompareSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
                 it.cloudStored && it.imageFileName.isBlank()
             }
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -1155,7 +1155,7 @@ private fun CompareSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
                     if (missingCloudScan != null) {
                         if (missingCloudScan.cloudEncrypted && !e2eeUnlocked) {
                             Button(
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 onClick = { showE2eeDialog = true },
                             ) {
                                 Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(16.dp))
@@ -1163,7 +1163,7 @@ private fun CompareSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
                             }
                         } else {
                             FilledTonalButton(
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 onClick = {
                                     listOfNotNull(scanA, scanB)
                                         .filter { it.cloudStored && it.imageFileName.isBlank() }
@@ -1199,7 +1199,7 @@ private fun CompareSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(3f / 4f)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(Color.Black),
         ) {
             Image(
@@ -1317,7 +1317,7 @@ private fun CompareScanThumbCard(
                 } else if (missingCloud) {
                     if (scan.cloudEncrypted && !e2eeUnlocked) {
                         OutlinedButton(
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                             onClick = onUnlockE2ee,
                         ) {
@@ -1326,7 +1326,7 @@ private fun CompareScanThumbCard(
                         }
                     } else {
                         FilledTonalButton(
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                             onClick = onLoadFromR2,
                         ) {
@@ -1426,7 +1426,7 @@ private fun CalipersSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (heightCm == null || heightCm <= 0.0) {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -1447,7 +1447,7 @@ private fun CalipersSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
 
         if (frontBmp == null || sideBmp == null) {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -1462,7 +1462,7 @@ private fun CalipersSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
 
         Button(
             enabled = !aiBusy,
-            shape = RoundedCornerShape(50),
+            shape = RoundedCornerShape(10.dp),
             onClick = {
                 aiBusy = true
                 scope.launch {
@@ -1501,7 +1501,7 @@ private fun CalipersSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
 
         Button(
             enabled = heightCm != null && (chest != null || waist != null || hips != null),
-            shape = RoundedCornerShape(50),
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth(),
             onClick = {
                 viewModel.saveMeasurementsFromCalipers(
@@ -1516,7 +1516,7 @@ private fun CalipersSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
 
         // Chest / Waist / Hips Calibration
         Card(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -1559,7 +1559,7 @@ private fun CalipersSection(viewModel: VitalisViewModel, privacyBlur: Boolean) {
                     )
                     Button(
                         enabled = heightCm != null && tapeMeasure.parseDecimalUs() != null,
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         onClick = {
                             val v = tapeMeasure.parseDecimalUs() ?: return@Button
                             val cm = if (isImp) VitalisMath.inchesToCm(v) else v
@@ -1602,7 +1602,7 @@ private fun CaliperOverlayCard(
     val latestOnChange by rememberUpdatedState(onChange)
     val aspect = (bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)).coerceIn(0.55f, 1.3f)
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -1753,7 +1753,7 @@ private fun GoalsSection(viewModel: VitalisViewModel) {
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -1825,7 +1825,7 @@ private fun GoalsSection(viewModel: VitalisViewModel) {
                 val dateValid = targetDate.isBlank() || targetDate.parseIsoDateOrNull() != null
                 Button(
                     enabled = title.isNotBlank() && parsedTarget != null && dateValid,
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         viewModel.addGoal(
@@ -1855,7 +1855,7 @@ private fun GoalsSection(viewModel: VitalisViewModel) {
         profile.goals.forEach { goal ->
             val p = VitalisMath.computeGoalProgress(goal)
             Card(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -1875,7 +1875,7 @@ private fun GoalsSection(viewModel: VitalisViewModel) {
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FilledTonalButton(
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 onClick = {
                                     updatedCurrentInput = goal.currentValue?.formatUs(1).orEmpty()
@@ -1894,7 +1894,7 @@ private fun GoalsSection(viewModel: VitalisViewModel) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(8.dp)
-                            .clip(RoundedCornerShape(50)),
+                            .clip(RoundedCornerShape(10.dp)),
                     )
                     Text(
                         "${p.percent.formatUs(1)}% · ${goal.currentValue?.formatUs(1) ?: "--"} → ${goal.targetValue.formatUs(1)} ${goal.unit}" +
