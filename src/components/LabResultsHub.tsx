@@ -104,6 +104,8 @@ export function LabResultsHub() {
   const [filter, setFilter] = useState<FilterTab>('all');
   const [search, setSearch] = useState('');
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [showAllFlagged, setShowAllFlagged] = useState(false);
+  const [showUploader, setShowUploader] = useState(false);
 
   const labReports = profile.labReports ?? [];
   const allSeries = useMemo(() => buildBiomarkerSeries(labReports), [labReports]);
@@ -250,66 +252,97 @@ export function LabResultsHub() {
   }, [activeSeries]);
 
   return (
-    <div className="space-y-6">
-      {/* Multi-PDF Dropzone */}
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          if (e.dataTransfer.files.length > 0) void processFiles(e.dataTransfer.files);
-        }}
-        className={`rounded-[28px] p-6 sm:p-8 border-2 border-dashed transition-all text-center space-y-3 ${
-          dragging
-            ? 'border-primary bg-secondary-container/40'
-            : 'border-outline-variant/60 bg-surface-container-lowest shadow-[var(--shadow-card)]'
-        }`}
-      >
-        <span className="mx-auto w-12 h-12 rounded-2xl bg-surface-container-low text-secondary flex items-center justify-center">
-          {extracting ? <Loader2 className="w-6 h-6 animate-spin" /> : <Upload className="w-6 h-6" />}
-        </span>
-        <div className="space-y-1">
-          <h2 className="text-base font-bold text-on-surface">
-            Upload Bloodwork / MyChart Lab PDFs
-          </h2>
-          <p className="text-xs text-on-surface-variant max-w-lg mx-auto">
-            Drop multiple PDFs at once (CMP, Lipid Panel, CBC, Vitamin D, Ferritin, TSH).
-            Parsed 100% locally in your browser with spatial 2-column card extraction—raw PDFs never
-            leave your device.
-          </p>
-        </div>
-        <div className="pt-1">
+    <div className="space-y-5">
+      {/* Compact Upload Toolbar when reports already exist */}
+      {labReports.length > 0 && !showUploader && pendingReports.length === 0 && !pendingSummary ? (
+        <div className="rounded-xl bg-surface-container-lowest border border-outline-variant/60 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-on-surface-variant">
+            <FileText className="w-4 h-4 text-secondary shrink-0" />
+            <span>
+              <strong className="text-on-surface font-semibold">{labReports.length}</strong> lab
+              reports ·{' '}
+              <strong className="text-on-surface font-semibold">{allSeries.length}</strong>{' '}
+              biomarkers
+            </span>
+          </div>
           <button
             type="button"
             disabled={extracting}
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-primary hover:bg-secondary text-on-primary text-xs font-semibold shadow-[var(--shadow-cta)] cursor-pointer disabled:opacity-60"
+            onClick={() => setShowUploader(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-primary hover:bg-secondary text-on-primary text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
           >
-            <Upload className="w-4 h-4" />
-            <span>{extracting ? 'Extracting Biomarkers…' : 'Choose Lab PDF(s)'}</span>
+            <Upload className="w-3.5 h-3.5" />
+            <span>Import Lab PDF</span>
           </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept=".pdf,application/pdf,.txt,text/plain"
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) void processFiles(e.target.files);
-              e.target.value = '';
-            }}
-            className="hidden"
-          />
         </div>
-        {extractError && (
-          <p className="text-xs font-semibold text-error bg-error-container/60 rounded-2xl px-4 py-2 inline-block">
-            {extractError}
-          </p>
-        )}
-      </div>
+      ) : (
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            if (e.dataTransfer.files.length > 0) void processFiles(e.dataTransfer.files);
+          }}
+          className={`relative rounded-xl p-6 border border-dashed transition-colors text-center space-y-3 ${
+            dragging
+              ? 'border-primary bg-secondary-container/40'
+              : 'border-outline-variant/70 bg-surface-container-lowest'
+          }`}
+        >
+          {labReports.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowUploader(false)}
+              aria-label="Close uploader"
+              className="absolute top-3 right-3 p-1.5 rounded-md text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+          <span className="mx-auto w-10 h-10 rounded-lg bg-surface-container-low text-secondary flex items-center justify-center">
+            {extracting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Upload className="w-5 h-5" />}
+          </span>
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-on-surface">
+              Upload Bloodwork / MyChart Lab PDFs
+            </h2>
+            <p className="text-xs text-on-surface-variant max-w-lg mx-auto">
+              Parsed 100% locally in your browser—raw PDFs never leave your device.
+            </p>
+          </div>
+          <div className="pt-1">
+            <button
+              type="button"
+              disabled={extracting}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary hover:bg-secondary text-on-primary text-xs font-semibold cursor-pointer disabled:opacity-60"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{extracting ? 'Extracting Biomarkers…' : 'Choose Lab PDF(s)'}</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept=".pdf,application/pdf,.txt,text/plain"
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) void processFiles(e.target.files);
+                e.target.value = '';
+              }}
+              className="hidden"
+            />
+          </div>
+          {extractError && (
+            <p className="text-xs font-semibold text-error bg-error-container/60 rounded-lg px-3 py-1.5 inline-block">
+              {extractError}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Extraction Review Card */}
       {summarySavedNotice && (
@@ -514,14 +547,25 @@ export function LabResultsHub() {
       {/* Flagged Biomarkers Watchlist */}
       {flaggedSeries.length > 0 && (
         <section className="space-y-3">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-tertiary" />
-            <h3 className="text-sm font-bold text-on-surface">
-              Out-of-Range Watchlist ({flaggedSeries.length})
-            </h3>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-tertiary" />
+              <h3 className="text-sm font-semibold text-on-surface">
+                Out-of-Range Watchlist ({flaggedSeries.length})
+              </h3>
+            </div>
+            {flaggedSeries.length > 6 && (
+              <button
+                type="button"
+                onClick={() => setShowAllFlagged((prev) => !prev)}
+                className="text-xs font-medium text-primary hover:underline cursor-pointer"
+              >
+                {showAllFlagged ? 'Show top 6' : `Show all ${flaggedSeries.length}`}
+              </button>
+            )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {flaggedSeries.map((s) => {
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {flaggedSeries.slice(0, showAllFlagged ? undefined : 6).map((s) => {
               const gauge = computeLabGauge(s.latest);
               const deltaTone = s.delta !== null ? getLabDeltaTone(s.latest.flag, s.delta) : 'neutral';
               const deltaColor =
@@ -535,11 +579,11 @@ export function LabResultsHub() {
                   key={s.canonicalKey}
                   type="button"
                   onClick={() => setActiveKey(s.canonicalKey)}
-                  className="text-left rounded-[24px] bg-surface-container-lowest p-5 shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/20 hover:ring-2 hover:ring-primary/40 transition-all space-y-3 cursor-pointer"
+                  className="text-left rounded-xl bg-surface-container-lowest p-4 border border-outline-variant/60 hover:border-primary/50 transition-colors space-y-2.5 cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="text-xs font-bold text-on-surface block truncate">
+                      <span className="text-xs font-semibold text-on-surface block truncate">
                         {s.name}
                       </span>
                       <span className="font-data text-[10px] text-on-surface-variant">
@@ -547,7 +591,7 @@ export function LabResultsHub() {
                       </span>
                     </div>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${flagBadgeClasses(
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${flagBadgeClasses(
                         s.latest.flag
                       )}`}
                     >
@@ -557,7 +601,7 @@ export function LabResultsHub() {
 
                   <div className="flex items-baseline justify-between gap-2">
                     <div className="flex items-baseline gap-1">
-                      <span className="font-data text-2xl font-bold text-tertiary">
+                      <span className="font-data text-xl font-bold text-tertiary">
                         {formatMarkerReading(s.latest)}
                       </span>
                       {s.unit && <span className="text-xs text-on-surface-variant">{s.unit}</span>}
@@ -576,7 +620,7 @@ export function LabResultsHub() {
 
                   {gauge && (
                     <div className="space-y-1">
-                      <div className="relative h-2 w-full rounded-full overflow-hidden flex bg-surface-container">
+                      <div className="relative h-1.5 w-full rounded-full overflow-hidden flex bg-surface-container">
                         {gauge.segments.map((seg, idx) => (
                           <div
                             key={`${s.canonicalKey}-${seg.tone}-${idx}`}
@@ -586,10 +630,10 @@ export function LabResultsHub() {
                         ))}
                         <span
                           style={{ left: `${gauge.markerPct}%` }}
-                          className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-on-surface ring-2 ring-surface-container-lowest shadow"
+                          className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-on-surface ring-2 ring-surface-container-lowest"
                         />
                       </div>
-                      <div className="relative h-3.5 w-full">
+                      <div className="relative h-3 w-full">
                         {gauge.thresholds.map((t) => (
                           <span
                             key={`${s.canonicalKey}-t-${t.pct}`}
@@ -611,7 +655,7 @@ export function LabResultsHub() {
 
       {/* Biomarker Directory + Filters */}
       {allSeries.length > 0 && (
-        <section className="rounded-[28px] bg-surface-container-lowest p-5 sm:p-6 shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/20 space-y-4">
+        <section className="rounded-xl bg-surface-container-lowest p-5 border border-outline-variant/60 space-y-4">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-on-surface">
