@@ -5,7 +5,15 @@ export const DEFAULT_CLOUD_API_URL = 'https://vitalis.pyintel.cc';
 export function resolveVitalisApiBase(): string {
   if (typeof window !== 'undefined') {
     const host = window.location.hostname.toLowerCase();
-    if (host === 'pyintel.cc' || host.endsWith('.pyintel.cc') || host.endsWith('.workers.dev')) {
+    const isDev = Boolean(
+      (import.meta as ImportMeta & { env?: Record<string, unknown> }).env?.DEV
+    );
+    if (
+      host === 'pyintel.cc' ||
+      host.endsWith('.pyintel.cc') ||
+      host.endsWith('.workers.dev') ||
+      (isDev && (host === 'localhost' || host === '127.0.0.1'))
+    ) {
       return '';
     }
   }
