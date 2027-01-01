@@ -339,14 +339,13 @@ fun VitalisApp(
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
-                                0.56f to MaterialTheme.colorScheme.background.copy(alpha = 0.68f),
-                                0.82f to MaterialTheme.colorScheme.background.copy(alpha = 0.24f),
+                                0.0f to MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+                                0.86f to MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
                                 1.0f to Color.Transparent,
                             ),
                         ),
                     )
-                    .padding(bottom = 28.dp),
+                    .padding(bottom = 8.dp),
             ) {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -358,47 +357,16 @@ fun VitalisApp(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            val orbPulse = if (motionEnabled) {
-                                val orbTransition = rememberInfiniteTransition(label = "orbPulse")
-                                orbTransition.animateFloat(
-                                    initialValue = 0f,
-                                    targetValue = 1f,
-                                    animationSpec = infiniteRepeatable(
-                                        animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
-                                        repeatMode = RepeatMode.Restart,
-                                    ),
-                                    label = "orbPulseProgress",
-                                ).value
-                            } else {
-                                0f
-                            }
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(44.dp),
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                shadowElevation = 0.dp,
+                                modifier = Modifier.size(34.dp),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .graphicsLayer {
-                                            val sc = 1.0f + orbPulse * 0.28f
-                                            scaleX = sc
-                                            scaleY = sc
-                                            alpha = (1f - orbPulse) * 0.35f
-                                        }
-                                        .clip(CircleShape)
-                                        .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                                VitalisEcgEmblem(
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(6.dp),
                                 )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shadowElevation = if (isDark) 0.dp else 4.dp,
-                                    modifier = Modifier.size(38.dp),
-                                ) {
-                                    VitalisEcgEmblem(
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.padding(7.dp),
-                                    )
-                                }
                             }
                             Text(
                                 text = "Vitalis",
@@ -496,28 +464,9 @@ fun VitalisApp(
                                 }
                             }
                         }
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.78f else 0.85f),
-                            shadowElevation = if (isDark) 0.dp else 2.dp,
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.22f),
-                            ),
-                            modifier = Modifier.size(36.dp),
-                        ) {
-                            IconButton(onClick = { viewModel.cycleTheme() }) {
-                                Icon(
-                                    imageVector = themeIcon,
-                                    contentDescription = "Cycle theme",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
                         Button(
                             onClick = { showLogSheet = true },
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -785,11 +734,11 @@ private fun FloatingBottomPillNav(
     ) {
         Surface(
             shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.92f else 0.95f),
-            shadowElevation = if (isDark) 4.dp else 10.dp,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.90f else 0.92f),
+            shadowElevation = if (isDark) 0.dp else 10.dp,
             border = BorderStroke(
                 1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.38f else 0.25f),
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.35f),
             ),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -811,14 +760,14 @@ private fun FloatingBottomPillNav(
                     label = "bottomNavIndicator",
                 )
 
-                // Sliding spring pill indicator
+                // Sliding spring indicator
                 Box(
                     modifier = Modifier
                         .offset(x = indicatorOffset)
                         .width(slotWidth)
                         .height(50.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.primary),
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)),
                 )
 
                 Row(
@@ -830,7 +779,7 @@ private fun FloatingBottomPillNav(
                         val active = currentRoute == tab.route
                         val tint by animateColorAsState(
                             targetValue = if (active) {
-                                MaterialTheme.colorScheme.onPrimary
+                                MaterialTheme.colorScheme.onSurface
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },

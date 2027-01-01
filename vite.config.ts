@@ -13,8 +13,8 @@ export default defineConfig({
   // Local dev: run `npm run dev:worker` too; Vite forwards API/OAuth calls to it.
   server: {
     proxy: {
-      '/api': 'http://localhost:8787',
-      '/oauth': 'http://localhost:8787',
+      '/api': 'http://127.0.0.1:8787',
+      '/oauth': 'http://127.0.0.1:8787',
     },
   },
   build: {

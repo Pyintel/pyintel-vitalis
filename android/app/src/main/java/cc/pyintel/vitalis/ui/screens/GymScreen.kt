@@ -35,15 +35,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -55,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -83,12 +82,20 @@ import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.domain.WorkoutSetEntry
 import cc.pyintel.vitalis.ui.VitalisViewModel
 import cc.pyintel.vitalis.ui.components.IsoDatePickerField
+import cc.pyintel.vitalis.ui.components.VitalisDetailSheet
+import cc.pyintel.vitalis.ui.components.VitalisGroupedCard
+import cc.pyintel.vitalis.ui.components.VitalisHairlineDivider
+import cc.pyintel.vitalis.ui.components.VitalisInfoLink
+import cc.pyintel.vitalis.ui.components.VitalisKeyValueRow
 import cc.pyintel.vitalis.ui.components.formatUs
 import cc.pyintel.vitalis.ui.components.parseDecimalUs
 import cc.pyintel.vitalis.ui.theme.VitalisMono
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
+
+private val BodyZone.displayLabel: String
+    get() = name.lowercase().replaceFirstChar { it.uppercase() }
 
 private enum class GymTab(val label: String) {
     PLAN("Plan"),
@@ -111,6 +118,8 @@ fun GymScreen(
 
     var activeTab by remember { mutableStateOf(GymTab.PLAN) }
     var dizzyFlag by remember { mutableStateOf(false) }
+    var showReadinessSheet by remember { mutableStateOf(false) }
+    var selectedExercise by remember { mutableStateOf<TrainingExercise?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
 
     // Plan tab day selector ("backup" or day.id)
@@ -121,7 +130,6 @@ fun GymScreen(
             ?: schedule.firstOrNull()
         mutableStateOf(match?.id ?: if (!trainingPlan?.bodyweightBackup.isNullOrEmpty()) "backup" else "")
     }
-    var expandedExerciseIds by remember { mutableStateOf(setOf<String>()) }
 
     // Log tab state
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
@@ -182,7 +190,7 @@ fun GymScreen(
                         if (activeTab == GymTab.PLAN && trainingPlan != null) {
                             OutlinedButton(
                                 onClick = { showImportDialog = true },
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 modifier = Modifier.height(34.dp),
                             ) {
@@ -208,19 +216,19 @@ fun GymScreen(
 
         when (activeTab) {
             GymTab.PLAN -> {
-                // Compact deload / safety strip
+                // Compact inline readiness / deload row
                 item {
                     SafetyStatusStrip(
                         status = safetyStatus,
                         dizzyFlag = dizzyFlag,
-                        onToggleDizzy = { dizzyFlag = !dizzyFlag },
+                        onOpenDetails = { showReadinessSheet = true },
                     )
                 }
 
                 if (trainingPlan == null) {
                     item {
                         Card(
-                            shape = RoundedCornerShape(24.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.fillMaxWidth(),
@@ -237,7 +245,7 @@ fun GymScreen(
                                 )
                                 Button(
                                     onClick = { showImportDialog = true },
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -279,7 +287,7 @@ fun GymScreen(
                                     val selected = !isBackup && activeDay?.id == day.id
                                     val isToday = day.day.equals(todayShort, ignoreCase = true)
                                     Surface(
-                                        shape = RoundedCornerShape(50),
+                                        shape = RoundedCornerShape(10.dp),
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
@@ -291,7 +299,7 @@ fun GymScreen(
                                             null
                                         },
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
+                                            .clip(RoundedCornerShape(10.dp))
                                             .clickable { selectedDayKey = day.id },
                                     ) {
                                         Text(
@@ -309,14 +317,14 @@ fun GymScreen(
                                 }
                                 if (trainingPlan.bodyweightBackup.isNotEmpty()) {
                                     Surface(
-                                        shape = RoundedCornerShape(50),
+                                        shape = RoundedCornerShape(10.dp),
                                         color = if (isBackup) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                                         },
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
+                                            .clip(RoundedCornerShape(10.dp))
                                             .clickable { selectedDayKey = "backup" },
                                     ) {
                                         Text(
@@ -339,7 +347,7 @@ fun GymScreen(
                     // Active Day summary + one-tap Start Workout
                     item {
                         Card(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.fillMaxWidth(),
@@ -394,7 +402,7 @@ fun GymScreen(
                                                 viewModel.startWorkoutFromTemplate(activeDay)
                                             }
                                         },
-                                        shape = RoundedCornerShape(50),
+                                        shape = RoundedCornerShape(10.dp),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                     ) {
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -410,7 +418,7 @@ fun GymScreen(
                     if (activeExercises.isEmpty()) {
                         item {
                             Card(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = cardBorder,
                                 modifier = Modifier.fillMaxWidth(),
@@ -433,33 +441,23 @@ fun GymScreen(
                             }
                         }
                     } else {
-                        items(items = activeExercises, key = { it.id }) { ex ->
-                            val hint = remember(ex.id, ex.name, ex.repRange, ex.targetSets, profile.workouts) {
-                                PlanHelper.getDoubleProgressionHint(ex, profile.workouts)
-                            }
-                            val expanded = ex.id in expandedExerciseIds
-                            ExercisePlanCard(
-                                exercise = ex,
-                                hint = hint,
-                                isImp = isImp,
-                                expanded = expanded,
-                                cardBorder = cardBorder,
-                                onToggleExpand = {
-                                    expandedExerciseIds = if (expanded) {
-                                        expandedExerciseIds - ex.id
-                                    } else {
-                                        expandedExerciseIds + ex.id
+                        item {
+                            VitalisGroupedCard {
+                                activeExercises.forEachIndexed { index, ex ->
+                                    val hint = remember(ex.id, ex.name, ex.repRange, ex.targetSets, profile.workouts) {
+                                        PlanHelper.getDoubleProgressionHint(ex, profile.workouts)
                                     }
-                                },
-                                onSelectForLog = { chosenName ->
-                                    exercise = chosenName
-                                    zone = ex.zone
-                                    sets = ex.targetSets.toString()
-                                    val firstRep = Regex("^(\\d+)").find(ex.repRange.trim())?.groupValues?.get(1)
-                                    if (firstRep != null) reps = firstRep
-                                    activeTab = GymTab.LOG
-                                },
-                            )
+                                    ExercisePlanRow(
+                                        exercise = ex,
+                                        hint = hint,
+                                        isImp = isImp,
+                                        onClick = { selectedExercise = ex },
+                                    )
+                                    if (index < activeExercises.lastIndex) {
+                                        VitalisHairlineDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -469,7 +467,7 @@ fun GymScreen(
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         Card(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.weight(1f),
@@ -489,7 +487,7 @@ fun GymScreen(
                             }
                         }
                         Card(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.weight(1f),
@@ -508,7 +506,7 @@ fun GymScreen(
 
                 item {
                     Card(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = cardBorder,
                         modifier = Modifier.fillMaxWidth(),
@@ -591,7 +589,7 @@ fun GymScreen(
                             }
 
                             Button(
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = exercise.isNotBlank(),
                                 onClick = {
@@ -651,7 +649,7 @@ fun GymScreen(
                 if (filteredWorkouts.isEmpty()) {
                     item {
                         Card(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.fillMaxWidth(),
@@ -666,7 +664,7 @@ fun GymScreen(
                 } else {
                     items(items = filteredWorkouts, key = { it.id }) { entry ->
                         Card(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = cardBorder,
                             modifier = Modifier.fillMaxWidth(),
@@ -708,6 +706,205 @@ fun GymScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (showReadinessSheet) {
+        val isAlert = dizzyFlag || safetyStatus.severity == "warning" || safetyStatus.severity == "caution"
+        VitalisDetailSheet(
+            title = "Training Readiness & Deload",
+            subtitle = if (isAlert) safetyStatus.title else "Cleared for normal training",
+            onDismiss = { showReadinessSheet = false },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        "Feeling dizzy or overly fatigued?",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "Flags a manual deload and pauses progression prompts until you feel steady.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = dizzyFlag,
+                    onCheckedChange = { dizzyFlag = it },
+                )
+            }
+
+            VitalisHairlineDivider()
+
+            VitalisKeyValueRow(
+                label = "Status",
+                value = if (dizzyFlag) "Deload active" else if (isAlert) safetyStatus.severity.replaceFirstChar { it.uppercase() } else "Ready",
+                valueColor = if (isAlert) Color(0xFFD97706) else Color(0xFF15803D),
+            )
+            VitalisKeyValueRow(
+                label = "Regressing sessions",
+                value = "${safetyStatus.regressingSessions}",
+            )
+            VitalisKeyValueRow(
+                label = "Deload recommended",
+                value = if (safetyStatus.shouldDeload) "Yes" else "No",
+                valueColor = if (safetyStatus.shouldDeload) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurface,
+            )
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isAlert) {
+                    Color(0xFFF59E0B).copy(alpha = 0.12f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        safetyStatus.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        "Safety guidance: Stop immediately if you experience dizziness, lightheadedness, or chest pain. During a deload, reduce working volume by 40–50% or swap lifting for easy walking and mobility.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
+    selectedExercise?.let { ex ->
+        val hint = remember(ex.id, ex.name, ex.repRange, ex.targetSets, profile.workouts) {
+            PlanHelper.getDoubleProgressionHint(ex, profile.workouts)
+        }
+        val prefillAndSwitchToLog: (String) -> Unit = { chosenName ->
+            exercise = chosenName
+            zone = ex.zone
+            sets = ex.targetSets.toString()
+            val firstRep = Regex("^(\\d+)").find(ex.repRange.trim())?.groupValues?.get(1)
+            if (firstRep != null) reps = firstRep
+            selectedExercise = null
+            activeTab = GymTab.LOG
+        }
+        VitalisDetailSheet(
+            title = "Exercise Details",
+            subtitle = "${ex.name} · ${ex.zone.displayLabel}",
+            onDismiss = { selectedExercise = null },
+        ) {
+            VitalisKeyValueRow("Sets × Reps", "${ex.targetSets} × ${ex.repRange}")
+            VitalisKeyValueRow("Rest", "${ex.restSeconds}s")
+            VitalisKeyValueRow("RIR target", ex.rirTarget)
+
+            if (hint.message.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (hint.ready) {
+                        Color(0xFF16A34A).copy(alpha = 0.12f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.TrendingUp,
+                                contentDescription = null,
+                                tint = if (hint.ready) Color(0xFF15803D) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                "Double Progression",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (hint.ready) Color(0xFF15803D) else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Text(
+                            hint.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (hint.ready) Color(0xFF15803D) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (ex.formCues.isNotBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Form cues & notes",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        ex.formCues,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (ex.substitutes.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Alternatives (tap to log)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ex.substitutes.forEach { sub ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { prefillAndSwitchToLog(sub) },
+                            ) {
+                                Text(
+                                    sub,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(2.dp))
+            Button(
+                onClick = { prefillAndSwitchToLog(ex.name) },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Log This Exercise", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -780,7 +977,7 @@ private fun GymSegmentedTabs(
     onSelect: (GymTab) -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -794,12 +991,12 @@ private fun GymSegmentedTabs(
                 val selected = activeTab == tab
                 val label = if (tab == GymTab.HISTORY && historyCount > 0) "${tab.label} ($historyCount)" else tab.label
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
                     shadowElevation = if (selected) 1.dp else 0.dp,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { onSelect(tab) },
                 ) {
                     Box(
@@ -824,109 +1021,58 @@ private fun GymSegmentedTabs(
 private fun SafetyStatusStrip(
     status: PlanHelper.DeloadSafetyStatus,
     dizzyFlag: Boolean,
-    onToggleDizzy: () -> Unit,
+    onOpenDetails: () -> Unit,
 ) {
-    val isAlert = status.severity == "warning" || status.severity == "caution"
-    val container = when (status.severity) {
-        "warning" -> MaterialTheme.colorScheme.errorContainer
-        "caution" -> Color(0xFFFFF3CD).copy(alpha = 0.9f)
-        else -> MaterialTheme.colorScheme.surface
-    }
-    val contentTint = when (status.severity) {
-        "warning" -> MaterialTheme.colorScheme.onErrorContainer
-        "caution" -> Color(0xFF7A4F01)
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    val isAlert = dizzyFlag || status.severity == "warning" || status.severity == "caution"
+    val dotColor = if (isAlert) Color(0xFFD97706) else Color(0xFF22C55E)
+    val labelText = when {
+        dizzyFlag -> "Deload active"
+        isAlert -> status.title
+        else -> "Training Ready"
     }
 
-    var expanded by remember(status.severity) { mutableStateOf(isAlert) }
-
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = container,
-        border = if (!isAlert) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)) else null,
-        modifier = Modifier.fillMaxWidth(),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f).padding(end = 10.dp),
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = isAlert) { expanded = !expanded },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    if (isAlert) {
-                        Icon(
-                            Icons.Rounded.Warning,
-                            contentDescription = null,
-                            tint = contentTint,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF22C55E)),
-                        )
-                    }
-                    Text(
-                        text = if (isAlert) status.title else "Training Ready",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = contentTint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (dizzyFlag) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                    },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { onToggleDizzy() },
-                ) {
-                    Text(
-                        if (dizzyFlag) "Paused" else "Dizzy?",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (dizzyFlag) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-            }
-            AnimatedVisibility(visible = expanded && isAlert) {
-                Text(
-                    status.message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = contentTint,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Text(
+                text = labelText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
+        VitalisInfoLink(
+            text = if (dizzyFlag) "Deload active · Details" else "Feeling dizzy?",
+            onClick = onOpenDetails,
+            tint = if (isAlert) Color(0xFFD97706) else MaterialTheme.colorScheme.primary,
+        )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ExercisePlanCard(
+private fun ExercisePlanRow(
     exercise: TrainingExercise,
     hint: PlanHelper.DoubleProgressionHint,
     isImp: Boolean,
-    expanded: Boolean,
-    cardBorder: BorderStroke,
-    onToggleExpand: () -> Unit,
-    onSelectForLog: (String) -> Unit,
+    onClick: () -> Unit,
 ) {
-    val hasDetails = exercise.formCues.isNotBlank() || exercise.substitutes.isNotEmpty()
     val progressionLabel = if (hint.ready) {
         when {
             hint.incrementLb > 0 -> if (isImp) "+${hint.incrementLb} lb" else "+${hint.incrementKg.formatUs(1)} kg"
@@ -936,129 +1082,62 @@ private fun ExercisePlanCard(
         null
     }
 
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = cardBorder,
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onToggleExpand() },
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    exercise.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                )
-                if (progressionLabel != null) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color(0xFF16A34A).copy(alpha = 0.14f),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        ) {
-                            Icon(
-                                Icons.Rounded.TrendingUp,
-                                contentDescription = null,
-                                tint = Color(0xFF15803D),
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                progressionLabel,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF15803D),
-                                fontFamily = VitalisMono,
-                            )
-                        }
-                    }
-                }
-                if (hasDetails) {
-                    Icon(
-                        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = if (expanded) "Collapse" else "Expand",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp).padding(start = 4.dp),
+            Text(
+                text = exercise.name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${exercise.targetSets} × ${exercise.repRange} · ${exercise.zone.displayLabel}",
+                fontFamily = VitalisMono,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (progressionLabel != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF16A34A).copy(alpha = 0.14f),
+                ) {
+                    Text(
+                        text = progressionLabel,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF15803D),
+                        fontFamily = VitalisMono,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
             }
-
-            Text(
-                "${exercise.targetSets} × ${exercise.repRange} · ${exercise.restSeconds}s rest · ${exercise.rirTarget} · ${exercise.zone.name}",
-                fontFamily = VitalisMono,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.size(18.dp),
             )
-
-            AnimatedVisibility(visible = expanded) {
-                Column(
-                    modifier = Modifier.padding(top = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (exercise.formCues.isNotBlank()) {
-                        Text(
-                            exercise.formCues,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (hint.ready) {
-                        Text(
-                            hint.message,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF15803D),
-                        )
-                    }
-                    if (exercise.substitutes.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                "Substitutes (tap to log):",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                exercise.substitutes.forEach { sub ->
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .clickable { onSelectForLog(sub) },
-                                    ) {
-                                        Text(
-                                            sub,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    TextButton(
-                        onClick = { onSelectForLog(exercise.name) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Text("Log this exercise", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
         }
     }
 }
@@ -1123,7 +1202,7 @@ private fun TrainingPlanImportDialog(
                             )
                             copyToClipboard(context, "Vitalis Training Prompt", prompt)
                         },
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -1132,7 +1211,7 @@ private fun TrainingPlanImportDialog(
                     }
                     OutlinedButton(
                         onClick = { filePicker.launch(arrayOf("application/json", "text/*")) },
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(15.dp))

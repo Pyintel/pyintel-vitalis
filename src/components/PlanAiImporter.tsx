@@ -87,14 +87,14 @@ export function PlanAiImporter({
   }
 
   return (
-    <div className="rounded-[24px] bg-surface-container-low/70 border border-outline-variant/25 p-4 sm:p-5 space-y-4">
+    <div className="rounded-xl bg-surface-container-low/60 border border-outline-variant/60 p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0">
-          <span className="w-8 h-8 rounded-xl bg-primary-container/60 text-on-primary-container flex items-center justify-center shrink-0 mt-0.5">
+          <span className="w-8 h-8 rounded-lg bg-primary-container/60 text-on-primary-container flex items-center justify-center shrink-0 mt-0.5">
             <Sparkles className="w-4 h-4" />
           </span>
           <div className="min-w-0">
-            <h3 className="text-sm font-bold text-on-surface">{title}</h3>
+            <h3 className="text-sm font-semibold text-on-surface">{title}</h3>
             <p className="text-xs text-on-surface-variant mt-0.5">{subtitle}</p>
           </div>
         </div>
@@ -103,7 +103,7 @@ export function PlanAiImporter({
             <button
               type="button"
               onClick={() => triggerJsonDownload(exportFilename, exportPayload)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-surface-container-lowest border border-outline-variant/40 px-3 py-1.5 text-xs font-semibold text-on-surface hover:bg-surface-container transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/60 px-3 py-1.5 text-xs font-medium text-on-surface hover:bg-surface-container transition cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               Export JSON
@@ -112,7 +112,7 @@ export function PlanAiImporter({
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-full bg-surface-container px-3 py-1.5 text-xs font-semibold text-on-surface hover:bg-surface-container-high transition cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-surface-container px-3 py-1.5 text-xs font-medium text-on-surface hover:bg-surface-container-high transition cursor-pointer"
           >
             {open ? 'Hide' : 'Open AI Importer'}
             {open ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}

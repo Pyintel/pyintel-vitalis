@@ -739,6 +739,44 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun logCameraPulse(bpm: Int, hrvMs: Int?) {
+        val summaryNotice = if (hrvMs != null) {
+            "Saved pulse $bpm bpm · HRV $hrvMs ms"
+        } else {
+            "Saved pulse $bpm bpm"
+        }
+        if (hrvMs != null) {
+            updateRegional(
+                patch = { copy(hrvMs = hrvMs) },
+                notice = summaryNotice,
+                source = "Camera PPG",
+            )
+        }
+        val latest = _profile.value.measurements.lastOrNull()
+        val today = LocalDate.now().toString()
+        when {
+            latest != null && latest.recordedAt.startsWith(today) -> {
+                updateMeasurement(latest.copy(restingHrBpm = bpm))
+                showToast(summaryNotice)
+            }
+            latest != null -> {
+                addMeasurement(
+                    recordedAt = Instant.now().toString(),
+                    weightKg = latest.weightKg,
+                    heightCm = latest.heightCm,
+                    restingHrBpm = bpm,
+                    notes = "Camera PPG pulse",
+                )
+                showToast(summaryNotice)
+            }
+            else -> {
+                showToast(
+                    if (hrvMs != null) "Saved HRV" else "Log weight once to attach pulse history",
+                )
+            }
+        }
+    }
+
     fun deleteMeasurement(id: String) {
         updateProfile(
             {
@@ -1771,10 +1809,10 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
 
             if (snap.weightKg != null && currentHeight != null && currentHeight > 0.0) {
                 val roundedWt = round(snap.weightKg * 100.0) / 100.0
+                val weightDay = weightDate.take(10)
                 val alreadyExists = _profile.value.measurements.any { m ->
-                    m.recordedAt == weightDate &&
-                        abs(m.weightKg - roundedWt) < 0.05 &&
-                        (m.notes == HEALTH_CONNECT_NOTE || m.restingHrBpm == snap.restingHrBpm)
+                    m.recordedAt.take(10) == weightDay &&
+                        abs(m.weightKg - roundedWt) < 0.05
                 }
                 if (!alreadyExists) {
                     addMeasurement(

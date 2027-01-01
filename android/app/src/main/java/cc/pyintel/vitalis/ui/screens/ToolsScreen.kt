@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Biotech
 import androidx.compose.material.icons.rounded.Check
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Lock
@@ -122,6 +124,8 @@ import cc.pyintel.vitalis.domain.UnitSystem
 import cc.pyintel.vitalis.domain.VitalisMath
 import cc.pyintel.vitalis.hardware.BiometricVaultManager
 import cc.pyintel.vitalis.ui.VitalisViewModel
+import cc.pyintel.vitalis.ui.components.CameraBreathingTool
+import cc.pyintel.vitalis.ui.components.CameraPulseTool
 import cc.pyintel.vitalis.ui.components.formatSignedUs
 import cc.pyintel.vitalis.ui.components.formatUs
 import cc.pyintel.vitalis.ui.components.parseDecimalUs
@@ -137,6 +141,8 @@ import kotlin.math.abs
 import kotlin.math.round
 
 private enum class ToolsTab(val label: String) {
+    CAMERA_PULSE("Camera Pulse"),
+    CAMERA_BREATHING("Breathing Rate"),
     LABS("Labs"),
     CARE_PLAN("Care Plan & Meds"),
     NAVY("Navy BF%"),
@@ -400,7 +406,7 @@ fun ToolsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(syncBadgeBg)
                             .clickable { selectedTab = ToolsTab.SETTINGS }
                             .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -422,7 +428,7 @@ fun ToolsScreen(
 
                     OutlinedButton(
                         onClick = { selectedTab = ToolsTab.SETTINGS },
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                     ) {
@@ -517,6 +523,24 @@ fun ToolsScreen(
                                 }
                             }
                         },
+                    ),
+                ),
+            )
+
+            ToolsHubGroup(
+                title = "Camera vitals",
+                items = listOf(
+                    ToolsHubItem(
+                        icon = Icons.Rounded.Favorite,
+                        title = "Pulse & HRV (Camera)",
+                        subtitle = "Fingertip PPG · Rear camera & flash",
+                        onClick = { selectedTab = ToolsTab.CAMERA_PULSE },
+                    ),
+                    ToolsHubItem(
+                        icon = Icons.Rounded.Air,
+                        title = "Breathing Rate (Camera)",
+                        subtitle = "Chest motion · Front camera",
+                        onClick = { selectedTab = ToolsTab.CAMERA_BREATHING },
                     ),
                 ),
             )
@@ -625,6 +649,10 @@ fun ToolsScreen(
         }
 
         when (tab) {
+            ToolsTab.CAMERA_PULSE -> CameraPulseTool(viewModel)
+
+            ToolsTab.CAMERA_BREATHING -> CameraBreathingTool(viewModel)
+
             ToolsTab.LABS -> LabsTabContent(profile.labReports)
 
             ToolsTab.CARE_PLAN -> CarePlanTabContent(
@@ -680,7 +708,7 @@ fun ToolsScreen(
                 val comp = bf?.let { VitalisMath.calculateBodyComposition(wKg, hCm, it) }
 
                 Card(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -723,7 +751,7 @@ fun ToolsScreen(
                         }
                         Button(
                             enabled = bf != null,
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 viewModel.updateRegional(
@@ -791,7 +819,7 @@ fun ToolsScreen(
                 }
 
                 Card(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -875,7 +903,7 @@ fun ToolsScreen(
                 val rmDisp = rmKg?.let { if (isImp) VitalisMath.kgToLbs(it) else it }
 
                 Card(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -918,7 +946,7 @@ fun ToolsScreen(
                     "stepsHit" to "Steps",
                 )
                 Card(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -978,7 +1006,7 @@ fun ToolsScreen(
                     FhirExporter.exportProfileToFhirJson(profile)
                 }
                 Card(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -989,7 +1017,7 @@ fun ToolsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Button(
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 runCatching {
@@ -1072,7 +1100,7 @@ private fun LabsTabContent(labReports: List<LabReportRecord>) {
 
     if (reports.isEmpty()) {
         Card(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -1096,7 +1124,7 @@ private fun LabsTabContent(labReports: List<LabReportRecord>) {
 
     if (flagged.isNotEmpty()) {
         Card(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -1132,7 +1160,7 @@ private fun LabsTabContent(labReports: List<LabReportRecord>) {
     }
 
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -1148,7 +1176,7 @@ private fun LabsTabContent(labReports: List<LabReportRecord>) {
     }
 
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -1297,7 +1325,7 @@ private fun SettingsTabContent(
 
     // PyIntel Account & Cloud Sync Card
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -1324,7 +1352,7 @@ private fun SettingsTabContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(syncBadgeBg)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
@@ -1387,7 +1415,7 @@ private fun SettingsTabContent(
                     Button(
                         onClick = { viewModel.syncNow() },
                         enabled = syncStatus != "syncing",
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(
@@ -1403,7 +1431,7 @@ private fun SettingsTabContent(
                             CookieManager.getInstance().flush()
                             viewModel.signOut()
                         },
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.Logout,
@@ -1432,7 +1460,7 @@ private fun SettingsTabContent(
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedButton(
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(10.dp),
                         onClick = { viewModel.setServerUrl(serverUrlInput) },
                     ) {
                         Text("Save")
@@ -1444,7 +1472,7 @@ private fun SettingsTabContent(
 
     // Body Scan AI & Cloud Backup Card
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -1503,7 +1531,7 @@ private fun SettingsTabContent(
                         }
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     if (bgModelStates.playServicesReady) {
                                         MaterialTheme.colorScheme.secondaryContainer
@@ -1534,16 +1562,16 @@ private fun SettingsTabContent(
                         if (bgModelStates.playServicesProgress > 0f && bgModelStates.playServicesProgress < 1f) {
                             LinearProgressIndicator(
                                 progress = { bgModelStates.playServicesProgress.coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(10.dp)),
                             )
                         } else {
                             LinearProgressIndicator(
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(10.dp)),
                             )
                         }
                     } else if (!bgModelStates.playServicesReady) {
                         OutlinedButton(
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             onClick = { viewModel.downloadPlayServicesBgModel() },
                         ) {
                             Icon(
@@ -1580,7 +1608,7 @@ private fun SettingsTabContent(
                         }
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     if (bgModelStates.tfliteReady) {
                                         MaterialTheme.colorScheme.secondaryContainer
@@ -1611,18 +1639,18 @@ private fun SettingsTabContent(
                         if (bgModelStates.tfliteProgress > 0f && bgModelStates.tfliteProgress < 1f) {
                             LinearProgressIndicator(
                                 progress = { bgModelStates.tfliteProgress.coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(10.dp)),
                             )
                         } else {
                             LinearProgressIndicator(
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(10.dp)),
                             )
                         }
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (!bgModelStates.tfliteReady) {
                                 OutlinedButton(
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(10.dp),
                                     onClick = { viewModel.downloadTfliteBgModel() },
                                 ) {
                                     Icon(
@@ -1634,7 +1662,7 @@ private fun SettingsTabContent(
                                 }
                             } else {
                                 OutlinedButton(
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(10.dp),
                                     onClick = { viewModel.deleteTfliteBgModel() },
                                 ) {
                                     Icon(
@@ -1812,7 +1840,7 @@ private fun SettingsTabContent(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(10.dp),
                                 onClick = {
                                     e2eePassInput = ""
                                     showE2eePassDialog = true
@@ -1822,7 +1850,7 @@ private fun SettingsTabContent(
                             }
                             if (e2eeUnlocked) {
                                 OutlinedButton(
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(10.dp),
                                     onClick = { viewModel.lockE2eePassphrase() },
                                 ) {
                                     Text("Lock Passphrase")
@@ -1861,7 +1889,7 @@ private fun SettingsTabContent(
             confirmButton = {
                 Button(
                     enabled = e2eePassInput.isNotBlank(),
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     onClick = {
                         viewModel.unlockE2eePassphrase(e2eePassInput)
                         e2eePassInput = ""
@@ -1879,7 +1907,7 @@ private fun SettingsTabContent(
 
     // Biometric Profile Card (Age, Biological Sex, Activity Level)
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -1922,7 +1950,7 @@ private fun SettingsTabContent(
                 }
             }
             Button(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     val ageParsed = ageInput.trim().toIntOrNull()?.takeIf { it in 10..120 }
@@ -1940,7 +1968,7 @@ private fun SettingsTabContent(
 
     // Appearance, Vault Lock, Target Weight & Data Management Card
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -2000,7 +2028,7 @@ private fun SettingsTabContent(
                     placeholder = "Optional",
                 )
                 Button(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     onClick = {
                         val kg = targetText.parseDecimalUs()?.takeIf { it > 0.0 }?.let {
                             if (isImp) VitalisMath.lbsToKg(it) else it
@@ -2015,7 +2043,7 @@ private fun SettingsTabContent(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
             OutlinedButton(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { showClearCacheDialog = true },
             ) {
@@ -2023,7 +2051,7 @@ private fun SettingsTabContent(
             }
 
             OutlinedButton(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { showDeleteAllDialog = true },
             ) {
@@ -2190,7 +2218,7 @@ private fun LabMarkerRow(marker: LabMarkerResult, delta: Double?) {
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(badgeBg)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
@@ -2219,7 +2247,7 @@ private fun LabMarkerRow(marker: LabMarkerResult, delta: Double?) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(7.dp)
-                            .clip(RoundedCornerShape(50)),
+                            .clip(RoundedCornerShape(10.dp)),
                     ) {
                         gauge.segments.forEach { seg ->
                             Box(
@@ -2303,7 +2331,7 @@ private fun ToolsHubGroup(
             modifier = Modifier.padding(start = 6.dp),
         )
         Card(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -2353,7 +2381,7 @@ private fun ToolsHubGroup(
                         if (!item.badge.isNullOrBlank()) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(MaterialTheme.colorScheme.errorContainer)
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                             ) {
@@ -2480,7 +2508,7 @@ private fun CarePlanTabContent(
                                         fontSize = 10.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    Surface(shape = RoundedCornerShape(50), color = badgeBg) {
+                                    Surface(shape = RoundedCornerShape(10.dp), color = badgeBg) {
                                         Text(
                                             text = badgeText,
                                             fontFamily = VitalisMono,
@@ -2508,7 +2536,7 @@ private fun CarePlanTabContent(
         // Active Medications & Supplements
         if (allMeds.isNotEmpty()) {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = cardBorder,
                 modifier = Modifier.fillMaxWidth(),
@@ -2565,7 +2593,7 @@ private fun CarePlanTabContent(
                                         )
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(50),
+                                        shape = RoundedCornerShape(10.dp),
                                         color = MaterialTheme.colorScheme.surface,
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                                     ) {
@@ -2604,7 +2632,7 @@ private fun CarePlanTabContent(
                                 }
                                 if (reminderText != null) {
                                     Surface(
-                                        shape = RoundedCornerShape(50),
+                                        shape = RoundedCornerShape(10.dp),
                                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                                     ) {
                                         Text(
@@ -2675,7 +2703,7 @@ private fun CarePlanTabContent(
                                     )
                                     Button(
                                         onClick = { viewModel.toggleCareMedicationDose(planId, med.id, todayDate) },
-                                        shape = RoundedCornerShape(50),
+                                        shape = RoundedCornerShape(10.dp),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                         colors = if (taken) {
                                             ButtonDefaults.buttonColors(
@@ -2715,7 +2743,7 @@ private fun CarePlanTabContent(
         // Follow-Ups & Action Items
         if (allFollowUps.isNotEmpty()) {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = cardBorder,
                 modifier = Modifier.fillMaxWidth(),
@@ -2776,7 +2804,7 @@ private fun CarePlanTabContent(
         // Lifestyle & Diet Guidance
         if (guidance.isNotEmpty()) {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = cardBorder,
                 modifier = Modifier.fillMaxWidth(),
@@ -2803,7 +2831,7 @@ private fun CarePlanTabContent(
 
         // Built-in Prompt + Doctor Message Import Card
         Card(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = cardBorder,
             modifier = Modifier.fillMaxWidth(),
@@ -2831,7 +2859,7 @@ private fun CarePlanTabContent(
                             if (doctorMessage.isNotBlank()) "Copied prompt + message" else "Copied built-in AI prompt"
                         )
                     },
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -2871,7 +2899,7 @@ private fun CarePlanTabContent(
                         }
                     },
                     enabled = pastedJson.isNotBlank(),
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Preview & Import Care Plan")
@@ -2883,7 +2911,7 @@ private fun CarePlanTabContent(
         val pending = previewPlan
         if (pending != null) {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth(),
@@ -2903,7 +2931,7 @@ private fun CarePlanTabContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
                             onClick = { previewPlan = null },
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f),
                         ) {
                             Text("Discard")
@@ -2915,7 +2943,7 @@ private fun CarePlanTabContent(
                                 pastedJson = ""
                                 doctorMessage = ""
                             },
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f),
                         ) {
                             Text("Save")
@@ -2928,7 +2956,7 @@ private fun CarePlanTabContent(
         // Saved Doctor Messages History
         if (plansDesc.isNotEmpty()) {
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = cardBorder,
                 modifier = Modifier.fillMaxWidth(),

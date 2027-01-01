@@ -94,7 +94,7 @@ export function LandingView({ onOpenSignIn }: LandingViewProps) {
             <button
               type="button"
               onClick={onOpenSignIn}
-              className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-full bg-secondary text-on-secondary hover:bg-primary text-xs sm:text-sm font-semibold transition-all shadow-[var(--shadow-cta)] hover:scale-[1.01] active:scale-[0.99] whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-4 py-2 rounded-lg bg-primary text-on-primary hover:bg-secondary text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
             >
               <span>Sign In</span>
               <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -129,7 +129,7 @@ export function LandingView({ onOpenSignIn }: LandingViewProps) {
                 <button
                   type="button"
                   onClick={onOpenSignIn}
-                  className="inline-flex items-center gap-2.5 px-7 py-3.5 rounded-full bg-secondary text-on-secondary hover:bg-primary text-sm font-semibold transition-all shadow-[var(--shadow-cta)] hover:scale-[1.01] active:scale-[0.99] cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-2.5 px-6 py-3 rounded-lg bg-primary text-on-primary hover:bg-secondary text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <span>Sign in with PyIntel</span>
                   <ArrowRight className="w-4 h-4" />

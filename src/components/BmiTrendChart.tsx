@@ -142,6 +142,8 @@ export function BmiTrendChart({
           <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} vertical={false} />
           <XAxis
             dataKey="date"
+            minTickGap={48}
+            interval="preserveStartEnd"
             tick={{ fill: palette.tick, fontSize: 11, fontFamily: 'JetBrains Mono' }}
             axisLine={false}
             tickLine={false}

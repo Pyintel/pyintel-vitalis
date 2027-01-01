@@ -3,68 +3,68 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  /* PyIntel Organic Tech Harmony — Refined Porcelain & Botanical Sage Palette */
-  --color-surface: #f4f8f1;
-  --color-background: #f4f8f1;
-  --color-surface-bright: #f9fcf7;
-  --color-surface-dim: #dce4d7;
-  --color-surface-variant: #e2eadc;
+  /* PyIntel Vitalis — Crisp Neutral Surfaces with Botanical Green Accent */
+  --color-surface: #f5f6f4;
+  --color-background: #f5f6f4;
+  --color-surface-bright: #fcfcfb;
+  --color-surface-dim: #e4e6e2;
+  --color-surface-variant: #eceee9;
   --color-surface-container-lowest: #ffffff;
-  --color-surface-container-low: #edf3e8;
-  --color-surface-container: #e6eee0;
-  --color-surface-container-high: #dfe8d8;
-  --color-surface-container-highest: #d7e2cf;
-  --color-on-surface: #141b13;
-  --color-on-background: #141b13;
-  --color-on-surface-variant: #4c594a;
-  --color-inverse-surface: #1e271d;
-  --color-inverse-on-surface: #eef5eb;
-  --color-outline: #738170;
-  --color-outline-variant: #cad5c5;
+  --color-surface-container-low: #f0f1ee;
+  --color-surface-container: #e8eae6;
+  --color-surface-container-high: #e0e3dd;
+  --color-surface-container-highest: #d7dbd4;
+  --color-on-surface: #141715;
+  --color-on-background: #141715;
+  --color-on-surface-variant: #555c57;
+  --color-inverse-surface: #1a1e1b;
+  --color-inverse-on-surface: #f2f3f1;
+  --color-outline: #79807a;
+  --color-outline-variant: #d4d8d2;
 
   --color-primary: #145323;
-  --color-primary-container: #247a37;
+  --color-primary-container: #1f6b31;
   --color-on-primary: #ffffff;
-  --color-on-primary-container: #d7fadb;
-  --color-primary-fixed: #bbf7c0;
-  --color-primary-fixed-dim: #86ef8e;
-  --color-on-primary-fixed: #04210b;
+  --color-on-primary-container: #e2f5e5;
+  --color-primary-fixed: #c2eac6;
+  --color-primary-fixed-dim: #8ed697;
+  --color-on-primary-fixed: #05210c;
   --color-on-primary-fixed-variant: #145323;
-  --color-inverse-primary: #7ee081;
-  --color-surface-tint: #1f7a34;
-  --color-logo-green: #38a84d;
+  --color-inverse-primary: #6fd17e;
+  --color-surface-tint: #1b662c;
+  --color-logo-green: #2c8f40;
 
-  --color-secondary: #1f7a34;
+  --color-secondary: #1b662c;
   --color-on-secondary: #ffffff;
-  --color-secondary-container: #dcf6de;
-  --color-on-secondary-container: #114a1e;
-  --color-secondary-fixed: #c5f2c8;
-  --color-secondary-fixed-dim: #9be3a1;
-  --color-on-secondary-fixed: #04210a;
-  --color-on-secondary-fixed-variant: #165926;
+  --color-secondary-container: #e3f0e5;
+  --color-on-secondary-container: #11451d;
+  --color-secondary-fixed: #ccead0;
+  --color-secondary-fixed-dim: #9bd3a3;
+  --color-on-secondary-fixed: #05210b;
+  --color-on-secondary-fixed-variant: #165425;
 
   --color-tertiary: #9e2a56;
-  --color-tertiary-container: #be3e6d;
+  --color-tertiary-container: #b83b6a;
   --color-on-tertiary: #ffffff;
-  --color-on-tertiary-container: #ffd9e3;
+  --color-on-tertiary-container: #ffe0e8;
   --color-tertiary-fixed: #ffe0e8;
   --color-tertiary-fixed-dim: #ffb2c8;
   --color-on-tertiary-fixed: #3d001b;
   --color-on-tertiary-fixed-variant: #851d46;
 
-  --color-error: #ba1a1a;
+  --color-error: #b42318;
   --color-on-error: #ffffff;
-  --color-error-container: #ffdad6;
-  --color-on-error-container: #93000a;
+  --color-error-container: #fee4e2;
+  --color-on-error-container: #7a1811;
 
   /* Typography */
-  --font-sans: "Montserrat", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", "Montserrat", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Whisper-Soft Tactile Cushion Elevation */
-  --shadow-card: 0 10px 30px -6px rgba(20, 44, 24, 0.05), 0 2px 8px -2px rgba(20, 44, 24, 0.025);
-  --shadow-card-hover: 0 18px 38px -8px rgba(20, 68, 28, 0.09), 0 4px 12px -2px rgba(20, 44, 24, 0.035);
-  --shadow-cta: 0 6px 18px -2px rgba(20, 83, 35, 0.24);
+  /* Restrained Hairline Elevation */
+  --shadow-card: 0 1px 2px rgba(20, 23, 21, 0.04), 0 0 0 1px rgba(20, 23, 21, 0.06);
+  --shadow-card-hover: 0 4px 12px rgba(20, 23, 21, 0.07), 0 0 0 1px rgba(20, 23, 21, 0.1);
+  --shadow-cta: 0 1px 2px rgba(20, 83, 35, 0.18);
 }
 
 :root {
@@ -74,47 +74,47 @@
 :root.dark {
   color-scheme: dark;
 
-  --color-surface: #0b100c;
-  --color-background: #0b100c;
-  --color-surface-bright: #1b251d;
-  --color-surface-dim: #070b08;
-  --color-surface-variant: #1d281f;
-  --color-surface-container-lowest: #111813;
-  --color-surface-container-low: #151f17;
-  --color-surface-container: #19251c;
-  --color-surface-container-high: #202e23;
-  --color-surface-container-highest: #27372a;
-  --color-on-surface: #eaf1e8;
-  --color-on-background: #eaf1e8;
-  --color-on-surface-variant: #96a694;
-  --color-inverse-surface: #eaf1e8;
-  --color-inverse-on-surface: #141b13;
-  --color-outline: #6e7e6c;
-  --color-outline-variant: #253328;
+  --color-surface: #0e1110;
+  --color-background: #0e1110;
+  --color-surface-bright: #1b201e;
+  --color-surface-dim: #0a0c0b;
+  --color-surface-variant: #1c211f;
+  --color-surface-container-lowest: #141816;
+  --color-surface-container-low: #181c1a;
+  --color-surface-container: #1d221f;
+  --color-surface-container-high: #232926;
+  --color-surface-container-highest: #2a312d;
+  --color-on-surface: #ecede9;
+  --color-on-background: #ecede9;
+  --color-on-surface-variant: #9ba39d;
+  --color-inverse-surface: #ecede9;
+  --color-inverse-on-surface: #141715;
+  --color-outline: #6b736d;
+  --color-outline-variant: #29302c;
 
-  --color-primary: #7ee081;
-  --color-primary-container: #1b5727;
-  --color-on-primary: #032109;
-  --color-on-primary-container: #c5f7c7;
-  --color-primary-fixed: #bbf7c0;
-  --color-primary-fixed-dim: #7ee081;
-  --color-on-primary-fixed: #032109;
+  --color-primary: #5cc46d;
+  --color-primary-container: #1a4d24;
+  --color-on-primary: #06210b;
+  --color-on-primary-container: #c9f0ce;
+  --color-primary-fixed: #bbf0c2;
+  --color-primary-fixed-dim: #5cc46d;
+  --color-on-primary-fixed: #05210b;
   --color-on-primary-fixed-variant: #145323;
-  --color-inverse-primary: #1f7a34;
-  --color-surface-tint: #7ee081;
-  --color-logo-green: #4caf50;
+  --color-inverse-primary: #1b662c;
+  --color-surface-tint: #5cc46d;
+  --color-logo-green: #4aad5b;
 
-  --color-secondary: #6ad373;
-  --color-on-secondary: #032108;
-  --color-secondary-container: #19381f;
-  --color-on-secondary-container: #b5f2ba;
-  --color-secondary-fixed: #c5f2c8;
-  --color-secondary-fixed-dim: #9be3a1;
-  --color-on-secondary-fixed: #04210a;
-  --color-on-secondary-fixed-variant: #165926;
+  --color-secondary: #4fb360;
+  --color-on-secondary: #06210b;
+  --color-secondary-container: #18301d;
+  --color-on-secondary-container: #b5e6bc;
+  --color-secondary-fixed: #c5edc9;
+  --color-secondary-fixed-dim: #92d49a;
+  --color-on-secondary-fixed: #05210b;
+  --color-on-secondary-fixed-variant: #165425;
 
-  --color-tertiary: #f594b7;
-  --color-tertiary-container: #691d3d;
+  --color-tertiary: #ea8eb0;
+  --color-tertiary-container: #661d3b;
   --color-on-tertiary: #3d001b;
   --color-on-tertiary-container: #ffd9e3;
   --color-tertiary-fixed: #ffe0e8;
@@ -122,14 +122,14 @@
   --color-on-tertiary-fixed: #3d001b;
   --color-on-tertiary-fixed-variant: #851d46;
 
-  --color-error: #ffb4ab;
-  --color-on-error: #690005;
-  --color-error-container: #641416;
-  --color-on-error-container: #ffdad6;
+  --color-error: #f97066;
+  --color-on-error: #490b08;
+  --color-error-container: #55160c;
+  --color-on-error-container: #fee4e2;
 
-  --shadow-card: 0 14px 34px -6px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(126, 224, 129, 0.07);
-  --shadow-card-hover: 0 18px 40px -6px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(126, 224, 129, 0.14);
-  --shadow-cta: 0 6px 20px -2px rgba(76, 175, 80, 0.28);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.11);
+  --shadow-cta: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 @layer base {
@@ -156,15 +156,11 @@
 }
 
 .vitalis-canvas {
-  background-image:
-    radial-gradient(ellipse 65% 55% at 18% 45%, rgba(56, 168, 77, 0.075), transparent 70%),
-    radial-gradient(ellipse 55% 50% at 85% 15%, rgba(56, 168, 77, 0.045), transparent 65%);
+  background-image: none;
 }
 
 :root.dark .vitalis-canvas {
-  background-image:
-    radial-gradient(ellipse 65% 55% at 18% 45%, rgba(126, 224, 129, 0.06), transparent 70%),
-    radial-gradient(ellipse 55% 50% at 85% 15%, rgba(126, 224, 129, 0.035), transparent 65%);
+  background-image: none;
 }
 
 /* Custom Range Slider in Organic Green */

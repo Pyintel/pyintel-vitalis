@@ -112,6 +112,20 @@ import cc.pyintel.vitalis.hardware.HealthConnectManager
 import cc.pyintel.vitalis.hardware.HealthConnectStatus
 import cc.pyintel.vitalis.ui.VitalisViewModel
 import cc.pyintel.vitalis.ui.components.AnatomicalBodyStage
+import cc.pyintel.vitalis.ui.components.CompactSparkline
+import cc.pyintel.vitalis.ui.components.EdgeSparkline
+import cc.pyintel.vitalis.ui.components.HeroValue
+import cc.pyintel.vitalis.ui.components.RangePills
+import cc.pyintel.vitalis.ui.components.VitalisBrand
+import cc.pyintel.vitalis.ui.components.VitalisGradientHero
+import cc.pyintel.vitalis.ui.components.VitalisSticker
+import cc.pyintel.vitalis.ui.components.QuickHydrationSheet
+import cc.pyintel.vitalis.ui.components.RangeComparisonBar
+import cc.pyintel.vitalis.ui.components.VitalisDetailSheet
+import cc.pyintel.vitalis.ui.components.VitalisVizColors
+import cc.pyintel.vitalis.ui.components.VitalisGroupedCard
+import cc.pyintel.vitalis.ui.components.VitalisInfoLink
+import cc.pyintel.vitalis.ui.components.VitalisKeyValueRow
 import cc.pyintel.vitalis.ui.components.formatSignedUs
 import cc.pyintel.vitalis.ui.components.formatUs
 import cc.pyintel.vitalis.ui.components.isAnimatorScaleEnabled
@@ -121,6 +135,14 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.roundToInt
+
+private data class VitalInfoTopic(
+    val title: String,
+    val value: String,
+    val range: String,
+    val explanation: String,
+    val showLogAction: Boolean = true,
+)
 
 private data class ZoneTrainingStats(
     val sets: Int,
@@ -171,6 +193,8 @@ fun BodyScreen(
     }
 
     var selectedZone by rememberSaveable { mutableStateOf<BodyZone?>(null) }
+    var activeInfoTopic by remember { mutableStateOf<VitalInfoTopic?>(null) }
+    var showHydrationSheet by remember { mutableStateOf(false) }
 
     val hcPermissionLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract(),
@@ -205,6 +229,92 @@ fun BodyScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // Hero: one confident number + edge-to-edge scrubbable chart + range pills
+        var weightRange by rememberSaveable { mutableStateOf("1M") }
+        var heroScrub by remember { mutableStateOf<Int?>(null) }
+        val heroPoints = remember(profile.measurements, weightRange, isImp) {
+            val cutoff = when (weightRange) {
+                "1W" -> 7L
+                "1M" -> 30L
+                "3M" -> 90L
+                "1Y" -> 365L
+                else -> null
+            }?.let { System.currentTimeMillis() - it * 86_400_000L } ?: Long.MIN_VALUE
+            profile.measurements.mapNotNull { m ->
+                val ms = VitalisMath.parseEpochMillisOrNull(m.recordedAt) ?: return@mapNotNull null
+                if (ms < cutoff) {
+                    null
+                } else {
+                    Triple(ms, m.recordedAt, if (isImp) VitalisMath.kgToLbs(m.weightKg) else m.weightKg)
+                }
+            }.sortedBy { it.first }
+        }
+        val heroShown = heroScrub?.let { heroPoints.getOrNull(it) } ?: heroPoints.lastOrNull()
+        val heroFirst = heroPoints.firstOrNull()
+        val heroUnit = if (isImp) "lb" else "kg"
+        val heroDelta = if (heroShown != null && heroFirst != null && heroPoints.size >= 2) {
+            heroShown.third - heroFirst.third
+        } else {
+            null
+        }
+        val heroDeltaLine = when {
+            heroScrub != null && heroShown != null -> {
+                val d = java.time.Instant.ofEpochMilli(heroShown.first)
+                    .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                d.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy"))
+            }
+            heroDelta != null -> {
+                val arrow = if (heroDelta >= 0) "↑" else "↓"
+                "$arrow ${kotlin.math.abs(heroDelta).formatUs(1)} $heroUnit · $weightRange"
+            }
+            else -> "Log a check-in to see your trend"
+        }
+
+        VitalisGradientHero(modifier = Modifier.clip(RoundedCornerShape(28.dp))) {
+            Column(
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                HeroValue(
+                    label = "Weight",
+                    value = heroShown?.third?.formatUs(1) ?: "--",
+                    unit = heroUnit,
+                    deltaLine = heroDeltaLine,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    latest?.restingHrBpm?.let {
+                        VitalisSticker("HR $it", rotation = -4f)
+                    }
+                    latest?.let {
+                        VitalisSticker(
+                            "BMI ${it.bmi.formatUs(1)}",
+                            background = VitalisBrand.Ink,
+                            contentColor = Color.White,
+                            rotation = 3f,
+                        )
+                    }
+                    latest?.bodyFatPct?.let {
+                        VitalisSticker(
+                            "BF ${it.formatUs(1)}%",
+                            background = VitalisBrand.LimeGreen,
+                            rotation = -2f,
+                        )
+                    }
+                }
+                EdgeSparkline(
+                    values = heroPoints.map { it.third },
+                    height = 140.dp,
+                    bleed = 18.dp,
+                    onScrub = { heroScrub = it },
+                )
+                RangePills(
+                    options = listOf("1W", "1M", "3M", "1Y", "ALL"),
+                    selected = weightRange,
+                    onSelect = { weightRange = it },
+                )
+            }
+        }
+
         // Free-standing 3D Porcelain-Sage Anatomical Sculpture directly on the open canvas (NO card box)
         AnatomicalBodyStage(
             latest = latest,
@@ -215,65 +325,56 @@ fun BodyScreen(
             onSelectZone = { selectedZone = it },
         )
 
-        // Flagged Labs Watchlist Banner (one-tap jump to Tools → Labs)
+        // Flagged Labs Watchlist Banner (compact 1-line jump to Tools → Labs)
         if (flaggedLabMarkers.isNotEmpty()) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = if (isDark) 0.42f else 0.72f),
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.28f),
                 border = BorderStroke(
                     1.dp,
-                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f),
+                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f),
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onOpenLabs),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        TonalIconBadge(icon = Icons.Rounded.Biotech, isTertiary = true)
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "${flaggedLabMarkers.size} Flagged Lab Marker${if (flaggedLabMarkers.size == 1) "" else "s"}",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            )
-                            Text(
-                                text = flaggedLabMarkers.take(3).joinToString(" · ") { it.name },
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = "Labs",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.tertiary,
-                        )
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = "Open flagged labs",
+                            imageVector = Icons.Rounded.Biotech,
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(16.dp),
                         )
+                        Text(
+                            text = "${flaggedLabMarkers.size} flagged lab marker${if (flaggedLabMarkers.size == 1) "" else "s"}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
+                    Text(
+                        text = "Review ›",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -284,12 +385,12 @@ fun BodyScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onOpenLog),
             ) {
                 Row(
@@ -308,12 +409,12 @@ fun BodyScreen(
                 }
             }
             Surface(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onOpenLog),
             ) {
                 Row(
@@ -332,12 +433,12 @@ fun BodyScreen(
                 }
             }
             Surface(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(50))
-                    .clickable { viewModel.quickAddWater(if (isImp) 0.2366 else 0.25) },
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { showHydrationSheet = true },
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -347,12 +448,12 @@ fun BodyScreen(
                     Icon(
                         Icons.Rounded.WaterDrop,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = VitalisVizColors.hydration(),
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        if (isImp) "+8 oz" else "+250 ml",
+                        "Water",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -397,6 +498,7 @@ fun BodyScreen(
                         onSelectZone = { selectedZone = it },
                         onOpenLog = onOpenLog,
                         onOpenTrends = onOpenTrends,
+                        onOpenInfo = { activeInfoTopic = it },
                     )
                     BodyZone.HEAD -> HeadBentoGrid(
                         latest = latest,
@@ -448,56 +550,54 @@ fun BodyScreen(
             }
         }
 
-        // Compact Health Connect Sync Card
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = if (isDark) 0.dp else 2.dp,
-            border = BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.30f else 0.16f),
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
+        // Compact Health Connect Sync Row
+        VitalisGroupedCard {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
-                    modifier = Modifier.weight(1f).padding(end = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    TonalIconBadge(
-                        icon = Icons.Rounded.Favorite,
-                        isTertiary = true,
+                    Icon(
+                        imageVector = Icons.Rounded.Favorite,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(18.dp),
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             text = "Health Connect",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
                         )
                         Text(
                             text = when (hcStatus) {
-                                HealthConnectStatus.AVAILABLE -> "Two-way sync: weight, HR, BP, sleep, body fat & steps"
-                                HealthConnectStatus.UPDATE_REQUIRED -> "Update Health Connect in Play Store"
-                                HealthConnectStatus.UNAVAILABLE -> "Install Health Connect to sync wearables"
+                                HealthConnectStatus.AVAILABLE -> "Sync wearables & scale"
+                                HealthConnectStatus.UPDATE_REQUIRED -> "Update in Play Store"
+                                HealthConnectStatus.UNAVAILABLE -> "Install to sync wearables"
                             },
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
+                            fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
                 FilledTonalButton(
                     enabled = hcStatus == HealthConnectStatus.AVAILABLE,
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp),
                     onClick = {
                         scope.launch {
                             val granted = HealthConnectManager.getGrantedPermissions(context)
@@ -514,15 +614,65 @@ fun BodyScreen(
                     Icon(
                         imageVector = Icons.Rounded.Sync,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(14.dp),
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text("Sync", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
         Spacer(modifier = Modifier.height(6.dp))
+    }
+
+    if (showHydrationSheet) {
+        QuickHydrationSheet(
+            currentLiters = reg.hydrationLiters ?: 0.0,
+            goalLiters = 3.0,
+            isImperial = isImp,
+            onAddLiters = { amountL -> viewModel.quickAddWater(amountL) },
+            onDismiss = { showHydrationSheet = false },
+        )
+    }
+
+    activeInfoTopic?.let { topic ->
+        VitalisDetailSheet(
+            title = topic.title,
+            subtitle = "Reference & interpretation",
+            onDismiss = { activeInfoTopic = null },
+        ) {
+            VitalisKeyValueRow(label = "Current", value = topic.value)
+            VitalisKeyValueRow(
+                label = "Reference range",
+                value = topic.range,
+                valueColor = MaterialTheme.colorScheme.secondary,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = topic.explanation,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (topic.showLogAction) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Button(
+                    onClick = {
+                        activeInfoTopic = null
+                        onOpenLog()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Log Check-In", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }
 
@@ -539,6 +689,7 @@ private fun FullBodyBentoGrid(
     onSelectZone: (BodyZone?) -> Unit,
     onOpenLog: () -> Unit,
     onOpenTrends: () -> Unit,
+    onOpenInfo: (VitalInfoTopic) -> Unit,
 ) {
     val unitWeight = if (isImp) "lb" else "kg"
     val unitLen = if (isImp) "in" else "cm"
@@ -575,10 +726,28 @@ private fun FullBodyBentoGrid(
                 pill = bmiCategory ?: "Awaiting",
                 pillPositive = bmiCategory == "Healthy Weight",
             )
-            ValueWithUnit(
-                value = latest?.let { "%.1f".format(it.bmi) } ?: "--",
-                unit = "kg/m²",
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ValueWithUnit(
+                    value = latest?.let { "%.1f".format(it.bmi) } ?: "--",
+                    unit = "kg/m²",
+                )
+                VitalisInfoLink(
+                    text = "Range",
+                    onClick = {
+                        val currentText = latest?.let {
+                            "%.1f kg/m² (${bmiCategory ?: "Unknown"})".format(it.bmi)
+                        } ?: "Not logged"
+                        onOpenInfo(
+                            VitalInfoTopic(
+                                title = "BMI Score",
+                                value = currentText,
+                                range = "18.5 – 24.9 kg/m²",
+                                explanation = "Body Mass Index compares weight to height squared as a quick population screening tool. Because it does not separate muscle from fat, pair it with waist circumference and waist-to-height ratio (WHtR) for a fuller picture.",
+                            ),
+                        )
+                    },
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 BmiScaleBar(markerFraction = bmiMarkerPct)
                 Row(
@@ -598,14 +767,37 @@ private fun FullBodyBentoGrid(
                 title = "Weight",
                 pill = latest?.let { formatHeightShort(it.heightCm, isImp) } ?: "--",
             )
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ValueWithUnit(
-                    value = fmtWt(latest?.weightKg, isImp),
-                    unit = if (latest != null) unitWeight else "",
-                    fontSizeSp = 24,
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ValueWithUnit(
+                        value = fmtWt(latest?.weightKg, isImp),
+                        unit = if (latest != null) unitWeight else "",
+                        fontSizeSp = 24,
+                    )
+                }
+                VitalisInfoLink(
+                    text = "Range",
+                    onClick = {
+                        val currentText = latest?.let {
+                            "${fmtWt(it.weightKg, isImp)} $unitWeight"
+                        } ?: "Not logged"
+                        val deltaClause = if (weightDeltaKg != null) {
+                            val d = if (isImp) VitalisMath.kgToLbs(weightDeltaKg) else weightDeltaKg
+                            val sign = if (weightDeltaKg >= 0) "+" else ""
+                            " Your latest check-in is $sign%.1f $unitWeight vs the previous entry.".format(d)
+                        } else ""
+                        onOpenInfo(
+                            VitalInfoTopic(
+                                title = "Body Weight",
+                                value = currentText,
+                                range = rangeText,
+                                explanation = "Healthy weight range is estimated from your height using a BMI of 18.5–24.9. Daily weight fluctuates with hydration, glycogen, and sodium, so focus on the 7–28 day rolling trend.$deltaClause",
+                            ),
+                        )
+                    },
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -646,7 +838,25 @@ private fun FullBodyBentoGrid(
                 pill = rhrTierLabel(rhr),
                 isTertiary = true,
             )
-            ValueWithUnit(value = rhr?.toString() ?: "--", unit = "bpm")
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ValueWithUnit(value = rhr?.toString() ?: "--", unit = "bpm")
+                VitalisInfoLink(
+                    text = "Details",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    onClick = {
+                        val tier = rhrTierLabel(rhr)
+                        val currentText = rhr?.let { "$it bpm ($tier)" } ?: "Not logged"
+                        onOpenInfo(
+                            VitalInfoTopic(
+                                title = "Resting Heart Rate",
+                                value = currentText,
+                                range = "60 – 100 bpm (optimal 50 – 68)",
+                                explanation = "Resting heart rate reflects baseline cardiovascular efficiency and autonomic recovery. Lower values often accompany aerobic conditioning, while temporary spikes can signal poor sleep, dehydration, stress, or illness.",
+                            ),
+                        )
+                    },
+                )
+            }
             PulseWaveGraphic(active = rhr != null)
         }
 
@@ -661,10 +871,30 @@ private fun FullBodyBentoGrid(
                 pill = "< 0.50",
                 pillPositive = whtr != null && whtr < 0.5,
             )
-            ValueWithUnit(
-                value = fmtLen(latest?.waistCm, isImp),
-                unit = if (latest?.waistCm != null) unitLen else "",
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ValueWithUnit(
+                    value = fmtLen(latest?.waistCm, isImp),
+                    unit = if (latest?.waistCm != null) unitLen else "",
+                )
+                VitalisInfoLink(
+                    text = "Range",
+                    onClick = {
+                        val currentText = latest?.waistCm?.let {
+                            val whtrPart = whtr?.let { r -> " · WHtR %.2f".format(r) } ?: ""
+                            "${fmtLen(it, isImp)} $unitLen$whtrPart"
+                        } ?: "Not logged"
+                        val piPart = ponderal?.let { " Your current Ponderal Index (PI) is %.1f kg/m³.".format(it) } ?: ""
+                        onOpenInfo(
+                            VitalInfoTopic(
+                                title = "Waist & WHtR",
+                                value = currentText,
+                                range = "WHtR < 0.50",
+                                explanation = "Waist-to-height ratio (WHtR) tracks central fat distribution independently of muscle mass. Keeping your waist below half your height is linked to lower cardiometabolic risk.$piPart",
+                            ),
+                        )
+                    },
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 MiniStatChip("WHtR", whtr?.let { "%.2f".format(it) } ?: "--", Modifier.weight(1f))
                 MiniStatChip("PI", ponderal?.let { "%.1f".format(it) } ?: "--", Modifier.weight(1f))
@@ -794,7 +1024,7 @@ private fun FullBodyBentoGrid(
                 )
                 FilledTonalButton(
                     onClick = onOpenLog,
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier.height(30.dp),
                 ) {
@@ -1230,12 +1460,12 @@ private fun BentoCard(
         label = "bentoCardScale",
     )
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = if (isDark) 0.dp else 2.dp,
+        shadowElevation = 0.dp,
         border = BorderStroke(
             1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.30f else 0.16f),
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.22f else 0.14f),
         ),
         modifier = modifier
             .fillMaxHeight()
@@ -1244,7 +1474,7 @@ private fun BentoCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(14.dp))
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -1306,7 +1536,7 @@ private fun BentoHeader(
             },
             maxLines = 1,
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
+                .clip(RoundedCornerShape(10.dp))
                 .background(
                     if (pillPositive) MaterialTheme.colorScheme.secondaryContainer
                     else MaterialTheme.colorScheme.surfaceVariant,
@@ -1475,7 +1705,7 @@ private fun LinearMetricBar(progress: Float) {
         modifier = Modifier
             .fillMaxWidth()
             .height(7.dp)
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
         if (animatedProgress > 0.01f) {
@@ -1483,7 +1713,7 @@ private fun LinearMetricBar(progress: Float) {
                 modifier = Modifier
                     .fillMaxWidth(animatedProgress.coerceIn(0.05f, 1f))
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.primary),
             )
         }
@@ -1643,7 +1873,7 @@ private fun ActionPillButton(
     Button(
         onClick = onClick,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(10.dp),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
@@ -1678,7 +1908,7 @@ private fun TonalActionPillButton(
     FilledTonalButton(
         onClick = onClick,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(10.dp),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
         modifier = modifier
             .fillMaxWidth()

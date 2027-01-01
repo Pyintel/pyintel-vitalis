@@ -43,6 +43,7 @@ export function TrendsView() {
   const [metric, setMetric] = useState<TrendMetricKey>('weight');
   const [smoothWindow, setSmoothWindow] = useState<SmoothOption>(7);
   const [reportOpen, setReportOpen] = useState(false);
+  const [showAllCheckIns, setShowAllCheckIns] = useState(false);
 
   const isImperial = profile.unitSystem === 'imperial';
   const wtUnit = isImperial ? 'lb' : 'kg';
@@ -236,9 +237,9 @@ export function TrendsView() {
       <CyclePhaseCard />
 
       {/* Velocity & Projection Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 print-hide-on-report">
-        <div className="rounded-[24px] bg-surface-container-lowest p-5 shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/20">
-          <span className="text-xs font-semibold text-on-surface-variant">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 print-hide-on-report">
+        <div className="rounded-xl bg-surface-container-lowest p-4 border border-outline-variant/60">
+          <span className="text-xs font-medium text-on-surface-variant">
             {smoothWindow > 0 ? `Latest ${smoothWindow}d Avg` : 'Latest Value'}
           </span>
           <p className="font-data text-2xl font-bold text-primary mt-1">
@@ -249,8 +250,8 @@ export function TrendsView() {
           </span>
         </div>
 
-        <div className="rounded-[24px] bg-surface-container-lowest p-5 shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/20">
-          <span className="text-xs font-semibold text-on-surface-variant">Rolling Weekly Rate</span>
+        <div className="rounded-xl bg-surface-container-lowest p-4 border border-outline-variant/60">
+          <span className="text-xs font-medium text-on-surface-variant">Rolling Weekly Rate</span>
           <div className="flex items-center gap-1.5 mt-1">
             {trendStats.weeklySlope !== null && trendStats.weeklySlope < 0 ? (
               <TrendingDown className="w-5 h-5 text-secondary" />
@@ -270,8 +271,8 @@ export function TrendsView() {
           </span>
         </div>
 
-        <div className="rounded-[24px] bg-surface-container-lowest p-5 shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/20">
-          <span className="text-xs font-semibold text-on-surface-variant">Target ETA</span>
+        <div className="rounded-xl bg-surface-container-lowest p-4 border border-outline-variant/60">
+          <span className="text-xs font-medium text-on-surface-variant">Target ETA</span>
           <p className="font-data text-2xl font-bold text-on-surface mt-1">
             {targetEtaWeeks !== null ? `${targetEtaWeeks} wks` : '--'}
           </p>
@@ -286,9 +287,9 @@ export function TrendsView() {
       </div>
 
       {/* Chart Card */}
-      <div className="rounded-[24px] bg-surface-container-lowest p-5 sm:p-6 shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/20 space-y-5 print-hide-on-report">
+      <div className="rounded-xl bg-surface-container-lowest p-5 border border-outline-variant/60 space-y-4 print-hide-on-report">
         <div className="flex flex-col gap-3">
-          {/* Metric Pills */}
+          {/* Metric Selector */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-1.5">
               {METRICS.map((item) => (
@@ -296,9 +297,9 @@ export function TrendsView() {
                   key={item.id}
                   type="button"
                   onClick={() => setMetric(item.id)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all ${
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
                     metric === item.id
-                      ? 'bg-primary text-on-primary shadow-xs'
+                      ? 'bg-primary text-on-primary'
                       : 'bg-surface-container-low text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
@@ -307,15 +308,15 @@ export function TrendsView() {
               ))}
             </div>
 
-            <div className="inline-flex items-center bg-surface-container-low p-1 rounded-full self-start sm:self-auto">
+            <div className="inline-flex items-center bg-surface-container-low p-0.5 rounded-lg border border-outline-variant/50 self-start sm:self-auto">
               {TIMEFRAMES.map((tf) => (
                 <button
                   key={tf}
                   type="button"
                   onClick={() => setTimeframe(tf)}
-                  className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                     timeframe === tf
-                      ? 'bg-secondary text-on-secondary shadow-xs'
+                      ? 'bg-surface-container-lowest text-on-surface shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
                       : 'text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
@@ -326,17 +327,17 @@ export function TrendsView() {
           </div>
 
           {/* Smoothing Toggle */}
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-on-surface-variant font-semibold">Smoothing:</span>
+          <div className="flex items-center gap-1.5 text-xs">
+            <span className="text-on-surface-variant font-medium mr-1">Smoothing:</span>
             {([0, 7, 28] as SmoothOption[]).map((win) => (
               <button
                 key={win}
                 type="button"
                 onClick={() => setSmoothWindow(win)}
-                className={`px-2.5 py-1 rounded-full font-data text-[11px] font-semibold cursor-pointer ${
+                className={`px-2 py-0.5 rounded-md font-data text-[11px] font-medium cursor-pointer ${
                   smoothWindow === win
                     ? 'bg-secondary-container text-on-secondary-container'
-                    : 'bg-surface-container-low text-on-surface-variant hover:text-on-surface'
+                    : 'text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface'
                 }`}
               >
                 {win === 0 ? 'Off' : `${win}d Avg`}
@@ -355,68 +356,81 @@ export function TrendsView() {
       </div>
 
       {/* Recorded Check-Ins */}
-      <div className="rounded-[24px] bg-surface-container-lowest p-6 shadow-[var(--shadow-card)] dark:border dark:border-outline-variant/20 space-y-4 print-hide-on-report">
+      <div className="rounded-xl bg-surface-container-lowest p-5 border border-outline-variant/60 space-y-3 print-hide-on-report">
         <div className="flex items-center justify-between">
-          <h3 className="text-base font-bold text-on-surface">Recorded Check-Ins</h3>
+          <h3 className="text-sm font-semibold text-on-surface">Recorded Check-Ins</h3>
           <span className="font-data text-xs text-on-surface-variant">
             {profile.measurements.length} total
           </span>
         </div>
 
         {profile.measurements.length === 0 ? (
-          <div className="py-10 text-center rounded-2xl bg-surface-container-low/60 border border-dashed border-outline-variant/50">
+          <div className="py-8 text-center rounded-lg bg-surface-container-low/60 border border-dashed border-outline-variant/60">
             <p className="text-sm font-semibold text-on-surface">No measurements logged yet</p>
             <p className="text-xs text-on-surface-variant mt-1">
               Click Log Check-In in the top bar to record your first body check-in.
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-outline-variant/25">
-            {[...profile.measurements]
-              .sort((a, b) => {
-                const ta = parseLocalDateMs(a.recordedAt);
-                const tb = parseLocalDateMs(b.recordedAt);
-                if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
-                return b.recordedAt.localeCompare(a.recordedAt);
-              })
-              .map((m) => (
-              <div key={m.id} className="py-3.5 flex items-center justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-on-surface font-data">
-                      BMI {m.bmi.toFixed(1)}
-                    </span>
-                    <span className="inline-flex rounded-full bg-secondary-container px-2.5 py-0.5 text-[11px] font-semibold text-on-secondary-container">
-                      {classifyBmi(m.bmi)}
-                    </span>
+          <>
+            <div className="divide-y divide-outline-variant/40">
+              {[...profile.measurements]
+                .sort((a, b) => {
+                  const ta = parseLocalDateMs(a.recordedAt);
+                  const tb = parseLocalDateMs(b.recordedAt);
+                  if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
+                  return b.recordedAt.localeCompare(a.recordedAt);
+                })
+                .slice(0, showAllCheckIns ? undefined : 8)
+                .map((m) => (
+                  <div key={m.id} className="py-2.5 flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="text-sm font-semibold text-on-surface font-data">
+                          {isImperial
+                            ? `${kgToLbs(m.weightKg).toFixed(1)} lb`
+                            : `${m.weightKg.toFixed(1)} kg`}
+                        </span>
+                        <span className="text-xs text-on-surface-variant font-data">
+                          BMI {m.bmi.toFixed(1)} · {classifyBmi(m.bmi)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-on-surface-variant/85 mt-0.5 font-data">
+                        {formatDateTimeLabel(m.recordedAt)}
+                        {m.restingHrBpm ? ` · ${m.restingHrBpm} bpm` : ''}
+                        {m.waistCm
+                          ? ` · Waist ${
+                              isImperial
+                                ? `${cmToInches(m.waistCm).toFixed(1)} in`
+                                : `${m.waistCm.toFixed(1)} cm`
+                            }`
+                          : ''}
+                        {m.bodyFatPct ? ` · BF ${m.bodyFatPct.toFixed(1)}%` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteMeasurement(m.id)}
+                      className="p-1.5 rounded-md text-on-surface-variant hover:text-error hover:bg-error-container/40 cursor-pointer shrink-0"
+                      title="Delete entry"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                  <p className="text-xs text-on-surface-variant mt-1 font-data">
-                    {formatDateTimeLabel(m.recordedAt)} ·{' '}
-                    {isImperial
-                      ? `${kgToLbs(m.weightKg).toFixed(1)} lb`
-                      : `${m.weightKg.toFixed(1)} kg`}
-                    {m.restingHrBpm ? ` · ${m.restingHrBpm} bpm` : ''}
-                    {m.waistCm
-                      ? ` · Waist ${
-                          isImperial
-                            ? `${cmToInches(m.waistCm).toFixed(1)} in`
-                            : `${m.waistCm.toFixed(1)} cm`
-                        }`
-                      : ''}
-                    {m.bodyFatPct ? ` · BF ${m.bodyFatPct.toFixed(1)}%` : ''}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => deleteMeasurement(m.id)}
-                  className="p-2 rounded-xl text-on-surface-variant hover:text-error hover:bg-error-container/40 cursor-pointer"
-                  title="Delete entry"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
-          </div>
+                ))}
+            </div>
+            {profile.measurements.length > 8 && (
+              <button
+                type="button"
+                onClick={() => setShowAllCheckIns((prev) => !prev)}
+                className="w-full py-2 rounded-lg text-xs font-medium text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low border border-outline-variant/50 transition-colors cursor-pointer"
+              >
+                {showAllCheckIns
+                  ? 'Show recent 8'
+                  : `Show all ${profile.measurements.length} check-ins`}
+              </button>
+            )}
+          </>
         )}
       </div>
 
