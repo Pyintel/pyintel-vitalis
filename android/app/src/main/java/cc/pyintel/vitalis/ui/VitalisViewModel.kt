@@ -1809,10 +1809,10 @@ class VitalisViewModel(application: Application) : AndroidViewModel(application)
 
             if (snap.weightKg != null && currentHeight != null && currentHeight > 0.0) {
                 val roundedWt = round(snap.weightKg * 100.0) / 100.0
+                val weightDay = weightDate.take(10)
                 val alreadyExists = _profile.value.measurements.any { m ->
-                    m.recordedAt == weightDate &&
-                        abs(m.weightKg - roundedWt) < 0.05 &&
-                        (m.notes == HEALTH_CONNECT_NOTE || m.restingHrBpm == snap.restingHrBpm)
+                    m.recordedAt.take(10) == weightDay &&
+                        abs(m.weightKg - roundedWt) < 0.05
                 }
                 if (!alreadyExists) {
                     addMeasurement(
